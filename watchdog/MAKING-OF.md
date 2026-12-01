@@ -1,8 +1,10 @@
 # The prompts behind the Watchdog Essence
 
-This is the sequence of prompts that produced [`ESSENCE.md`](ESSENCE.md) and this demo
-repo — shared in the spirit of the project itself: *the prompts are the spec.* They're reproduced
-verbatim (typos and all); the short *italic notes* say what each step changed.
+These are the main prompts that produced [`ESSENCE.md`](ESSENCE.md) and this demo repo, shared in the
+spirit of the project itself: *the prompts are the spec.* They are reproduced verbatim (typos and all);
+the short *italic notes* say what each step changed. Left out: the companion blog post's prompts, the
+small ones that recorded GIFs and reworded commit messages, and the prompts of the review and update in
+section 13, which named private repositories and are summarized there instead.
 
 The work started from a real, internal `devops-watchdog` service (logs → triage → auto-fix → PR).
 The ask evolved from "explain it" → "distill it into a vendor-neutral spec" → "make a repo where
@@ -52,6 +54,10 @@ reimplement.*
 *Researched prior art (spec-driven development — Spec Kit / Kiro / "specs are the new code"; pattern
 catalogs — Hohpe's Enterprise Integration Patterns; build-your-own-x) and concluded the exact
 combination sits in a gap. Coined the artifact type — "an essence" — and retitled the file.*
+
+*(A later review found closer prior art that this search missed: `openai/symphony`, `strongdm/attractor`
+and `dbreunig/whenwords` all predate this repo and also tell you to have a coding agent implement their
+spec. What may still be new is narrower: a spec written to graft onto a stack it has never seen.)*
 
 > please do
 
@@ -239,3 +245,36 @@ provisioned the spec to **build → test end-to-end against a live stack → ite
 "Build acceptance," §16, lesson 16) — because a service this complex never works on the first try. (A
 third finding — the GitHub PR-push isn't wired — was left as a deliberate, environment-specific seam, and
 documented as such.)*
+
+---
+
+## 13. A review, and the demo made honest
+
+In November 2026 an independent review built from the spec in clean containers, ran the example against
+real models, and found the published demo overclaimed. In December 2026 the findings were fixed, and the
+production watchdog the spec came from was changed to follow the same rules as the spec. The prompts named
+private repositories, so they are summarized: fix the production watchdog, then update the essence;
+re-record the GIFs with the account details hidden and the agent building from scratch, with no
+reference implementation in reach.
+
+*What the review found, and what changed:*
+
+- *The demo's success word, `HEALED`, was printed for a one-line file that called none of the services.
+  The demo now exercises both gates with noise lines and a fix that fails the tests, and a forger that
+  skips them fails. The word is now `LOOP CLOSED`.*
+- *The canned fix defaulted the missing prices to 0, logged nothing and reported 5 of 5 records
+  processed with the same total: the hiding the spec's own fix prompt forbids. None of 7 real agent runs
+  on the same bug reproduced it. The canned fix now logs each unpriced record and reports 3 of 5, and the
+  demo accepts any fix that names each unpriced record at WARN or ERROR.*
+- *The example service ran as root, and Claude Code refuses to skip its permission prompts as root, so
+  every fix attempt ended `crashed` while all 73 offline tests passed. It now runs as a non-root user, with
+  every port on 127.0.0.1; it was not regenerated and is marked demo only.*
+- *The buggy apps carried comments that gave the fix away, and a failing demo told visitors to copy a
+  reference build that does not exist in the repo. Both are gone.*
+- *The spec gained the rules in [CHANGELOG.md](CHANGELOG.md) 1.0.0: hostile data at every stage, data
+  handling, one delivery rule, restart truth, recurrences and budgets, and suppression only by an
+  operator.*
+- *The hero GIF had shown an account's email address and said "from scratch" while the agent read a
+  reference build. It was re-recorded in a fresh container holding only the Python context and the spec,
+  with the account details hidden.*
+

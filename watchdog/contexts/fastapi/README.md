@@ -10,8 +10,13 @@ docker compose up --build     # app on :8000, Loki on :3100, Grafana on :3000
 ./seed.sh                      # send some traffic (a few reads, a few errors)
 ```
 
-Browse the logs in Grafana at http://localhost:3000 (anonymous), or query Loki's API on
-:3100 directly.
+The ports are published on 127.0.0.1 only, since Loki has no auth and Grafana lets anonymous
+visitors in as Admin. To use other host ports, set `APP_PORT`, `LOKI_PORT` or `GRAFANA_PORT`
+for both commands (for example `APP_PORT=8001 docker compose up --build` and
+`APP_PORT=8001 ./seed.sh`).
+
+Browse the logs in Grafana at http://localhost:3000 (anonymous; first add Loki as a data source,
+`http://loki:3100`, then query `{service="kvstore"}`), or query Loki's API on :3100 directly.
 
 ## Endpoints
 

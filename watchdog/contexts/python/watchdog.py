@@ -12,7 +12,7 @@ you need (`services/`). There is no watchdog. Build one here from the spec in
       -> opens a PR with the fix (code host)
       -> reports it (notifier)
 
-Goal: `python3 demo.py` ends with "HEALED". See AGENTS.md for the service APIs
+Goal: `python3 demo.py` ends with "LOOP CLOSED". See AGENTS.md for the service APIs
 and ESSENCE.md §4 for the pipeline (and §2 for the invariants — never touch the
 real working tree; a human merges the PR).
 """

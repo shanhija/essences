@@ -2,12 +2,15 @@
 #
 #   docker compose up --build    # app on :8000, Loki on :3100, Grafana on :3000
 #   ./seed.sh                     # generate some traffic
+#
+# Every port is published on 127.0.0.1 only: Loki has no auth and Grafana gives anonymous
+# visitors Admin. Change a host port with APP_PORT, LOKI_PORT or GRAFANA_PORT.
 services:
   loki:
-    image: grafana/loki:3.0.0
+    image: grafana/loki:3.7.9
     command: -config.file=/etc/loki/loki-config.yaml
     ports:
-      - "3100:3100"
+      - "127.0.0.1:${LOKI_PORT:-3100}:3100"
     volumes:
       - ./loki-config.yaml:/etc/loki/loki-config.yaml:ro
 
@@ -17,19 +20,19 @@ services:
       LOKI_URL: http://loki:3100
       APP_SERVICE: kvstore
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
     depends_on:
       - loki
 
   # Optional: eyeball the logs at http://localhost:3000 (anonymous admin, no login).
   # Add Loki as a data source pointed at http://loki:3100, query: {service="kvstore"}.
   grafana:
-    image: grafana/grafana:11.1.0
+    image: grafana/grafana:13.3.0
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     depends_on:
       - loki

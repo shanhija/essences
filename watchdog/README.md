@@ -1,94 +1,118 @@
 # Watchdog Essence
 
-**Write one spec. Hand it to a coding agent. Watch it build a self-healing watchdog that finds and
-fixes a real bug — in Python *and* TypeScript.**
+**A spec that a coding agent turns into a log watchdog. The watchdog drafts small, tested fixes as
+pull requests, and a person merges them.**
 
-This folder is a demonstration of an **"essence"**: a distilled, technology-agnostic spec of a whole
-system, written so you can hand it to an AI and have it regrow the system in *your* environment.
-
-<p align="center">
-  <img src="claude.gif" alt="A coding agent reads ESSENCE.md, writes the watchdog, and it fixes a real bug" width="820">
-</p>
-
-<p align="center"><em>A coding agent reads <code>ESSENCE.md</code> and writes the watchdog from scratch — then it finds and fixes a real bug.</em></p>
-
-## See it heal
-
-Each context ships a tiny buggy app and the services around it — but **no watchdog**. An agent builds
-the watchdog from [`ESSENCE.md`](ESSENCE.md); then `demo` runs the whole loop: the app logs an error →
-the watchdog drafts a fix to the app's **own** code in a sandbox → opens a PR → and merging it makes
-the app run clean.
+This folder demonstrates an **essence**: a technology-agnostic spec of a whole system, written so you
+can hand it to a coding agent and have it rebuild the system in your own environment. The spec is
+[`ESSENCE.md`](ESSENCE.md), version 1.0.0 ([changes](CHANGELOG.md)).
 
 <p align="center">
-  <img src="demo_python.gif" alt="The closed loop running in the Python context" width="760"><br>
-  <em>The closed loop — Python.</em>
+  <img src="claude.gif" alt="Claude Code reads ESSENCE.md, writes the watchdog for the Python context, and runs the demo" width="820">
+</p>
+
+<p align="center"><em>Claude Code, in a fresh container with no earlier build anywhere on disk, reads
+<code>ESSENCE.md</code>, writes the Python context's watchdog, and runs the demo.</em></p>
+
+## What is real here, and what is a stand-in
+
+- **The two stdlib contexts** ([`python/`](contexts/python/), [`typescript/`](contexts/typescript/))
+  check the wiring. The app, its bug, its tests and the git work are real. The log store, the triage
+  model, the coding agent, the code host and the notifier are small stand-ins, so the demo needs no API
+  key and runs in about a second. Triage is a string match and the fix is looked up, so a passing demo
+  says your pipeline is wired the way the spec asks; it does not say a model found or fixed anything.
+- **The [`fastapi/`](contexts/fastapi/) context** has no stand-ins: a FastAPI app logging to Loki,
+  and a model for triage and fixes. One fresh agent's build of it is in
+  [`examples/fastapi-watchdog/`](examples/fastapi-watchdog/), marked demo only.
+- **Only Claude Code has been tried**, both to build from the spec and as the watchdog's coding agent.
+
+## The demo
+
+<p align="center">
+  <img src="demo_python.gif" alt="The demo in the Python context" width="760"><br>
+  <em>The Python context.</em>
 </p>
 
 <p align="center">
-  <img src="demo_typescript.gif" alt="The closed loop running in the TypeScript context" width="760"><br>
-  <em>…and the same essence, rebuilt in TypeScript.</em>
+  <img src="demo_typescript.gif" alt="The demo in the TypeScript context" width="760"><br>
+  <em>The same spec, built in TypeScript.</em>
 </p>
 
-## Try it (the whole point)
+Each stdlib context ships a small data-ingest job with a bug, its tests, and the stand-ins, but no
+watchdog. `demo` runs the whole loop against the watchdog you built:
 
-`cd` into a context and prompt your coding agent:
+1. **Before.** The job logs a `KeyError` for each of two records that have no price, among some noise
+   lines.
+2. **The watchdog.** It must open exactly one PR, for the real bug; none for the noise, and none for a
+   fix that fails the app's tests. It must send one report per incident and leave the working tree
+   untouched.
+3. **Merge, then after.** The `KeyError` must be gone, each record without a price must be named in the
+   log at WARN or ERROR (no fix can price them), the app's tests must pass, and a second watchdog pass
+   must open no PR and no medium or high incident.
+
+It prints `LOOP CLOSED` when all of that holds.
+
+## Try it
+
+`cd` into a context and tell your coding agent:
 
 > **"Build me a service from this essence in this context."**
 
-The agent reads `ESSENCE.md` + the context's `AGENTS.md` and writes the watchdog. Then prove it:
-
-| Context | Stack | Build target | Prove it |
+| Context | Stack | Build target | Check it |
 |---|---|---|---|
-| [`contexts/python/`](contexts/python/) | Python 3.9+, stdlib only | `watchdog.py` | `python3 demo.py` |
-| [`contexts/typescript/`](contexts/typescript/) | Node ≥ 22.6, runs `.ts` natively — no build | `watchdog.ts` | `node demo.ts` |
-| [`contexts/fastapi/`](contexts/fastapi/) | Python + FastAPI, **real** Loki + Claude | a `watchdog` service in `docker-compose.yml` | [reference build →](examples/fastapi-watchdog/) |
+| [`contexts/python/`](contexts/python/) | Python 3.9+, standard library only | `watchdog.py` | `python3 demo.py` |
+| [`contexts/typescript/`](contexts/typescript/) | Node 22.18+, no install (22.6+ with `--experimental-strip-types`) | `watchdog.ts` | `node demo.ts` |
+| [`contexts/fastapi/`](contexts/fastapi/) | Python, FastAPI, Loki in Docker Compose, a model API key | a watchdog service in `docker-compose.yml` | drive a real error through it end to end |
 
-The first two share one scenario, so one spec demonstrably produces the same closed loop in two stacks
-with *fake* services — yet a **real** fix and the app's **real** tests, so it closes with no API key.
-The third, [`fastapi/`](contexts/fastapi/), swaps the fakes for the real things: a FastAPI app shipping
-logs to a real **Loki**, triaged and fixed by **real Claude** (your `claude` login, or an API key). Same
-essence, all the way to production-shaped. A fresh agent's build of that context lives in
-[`examples/fastapi-watchdog/`](examples/fastapi-watchdog/) — a complete deployable service, including the
-`DECISIONS.md` it wrote where the environment left a choice open.
+What to expect:
 
-**What you get, and what you finish.** The essence builds the *bulk* of the watchdog for you — the
-pipeline, the state model, the prompts, the deployment shape. In a real environment, some parts will still
-need implementing or tweaking to fit your stack (a code host's push, an auth detail, a log-query quirk) —
-that's expected, not a shortfall. You finish the job the way the spec itself says to build it: **stand up
-your stack, drive a real error end-to-end, and iterate on what breaks** until it heals. (The reference
-build's PR-push is one such intentionally-left seam.)
+- **The stdlib build is small on purpose.** Each stdlib context's `AGENTS.md` scopes the build to a
+  one-pass wiring exercise of a few hundred lines. Delete it and the same spec gives a much larger build:
+  in two runs, 635 and 870 lines, with a datastore, budgets and restart safety.
+- **The agent may ask before it builds.** The spec tells it to map each role to what your environment
+  has and to ask, with suggestions, where something is missing. Answer, or tell it to go with its
+  recommendations.
+- **A real build costs real money.** In a review in November 2026, a fresh agent given the fastapi context
+  wrote about 2,200 lines plus tests for about $4.70 on Claude Opus 5.5, its own live test calls
+  included, and its compose stack worked on the first run.
+
+## Security
+
+The watchdog reads your logs, so anyone who can make your service log a line can put text into its
+prompts. The spec treats every log line as hostile data ([§2.8](ESSENCE.md)): delimited and
+neutralized in every prompt, and redacted before it is stored or sent anywhere (§2.13). The coding agent
+runs with its tools approved, so what limits the damage is what its sandbox can reach (§4E): no
+code-host token, no route to production, a diff the orchestrator checks before it pushes anything
+(§4F, §4H), and a person who merges. A model's verdict that a line is benign covers only its own
+incident; only an operator's mute suppresses a pattern for good, because in the review a log line that
+asked to be ignored was classed as benign three times out of three.
+
+The example in [`examples/fastapi-watchdog/`](examples/fastapi-watchdog/) predates those rules and is
+**demo only**: its coding agent runs as the same user as the service. Every port in the compose files
+here is published on 127.0.0.1 only, since Loki has no authentication and Grafana lets anonymous
+visitors in as Admin.
 
 ## How a context is laid out
 
 ```
 contexts/<stack>/
-├── app/            # the buggy log-producing service (watched AND patched)
-├── services/       # the things you already run, as fakes:
+├── app/            # the buggy log-producing job (watched AND patched)
+├── services/       # stand-ins for what you already run:
 │                   #   log_store · triage_model · sandbox · coding_agent · code_host · notifier
 ├── run_app.*       # produce some logs
 ├── watchdog.*      # ← BUILD ME (the agent writes this, from the essence)
-├── demo.*          # the end-to-end proof: BEFORE → watchdog → merge the PR → AFTER
+├── demo.*          # the check: BEFORE → watchdog → merge the PR → AFTER
 └── README · AGENTS
 ```
 
-(That's the two stdlib contexts. The [`fastapi/`](contexts/fastapi/) context is the real-infra shape
-instead — a FastAPI app + a `docker-compose.yml` with real Loki, no fakes and no stub — where the agent
-builds a watchdog **service** into the compose. See [`examples/fastapi-watchdog/`](examples/fastapi-watchdog/)
-for what that produces.)
+The [`fastapi/`](contexts/fastapi/) context is a FastAPI app with a `docker-compose.yml` running Loki and
+Grafana, with no stand-ins and no stub: the agent builds a watchdog service into the compose.
 
-## What an "essence" is
+## Where it comes from
 
-> The distilled functional core of a working system — its invariants, contracts, state model, and
-> hard-won lessons, with every vendor or tool abstracted to a *role* — written so an LLM with access
-> to your environment can regrow it in your stack. Not a tutorial, not a product, not a project-bound
-> spec: a *transplantable* definition. The contexts here are the proof: one spec, the same bug found and
-> fixed in Python and TypeScript, then rebuilt as a real deployable service against Loki + Claude.
-
-## How it was built
-
-This whole folder — the spec, then the contexts — was built by prompting an AI coding assistant. The
-actual prompts, verbatim and in order, are in **[MAKING-OF.md](MAKING-OF.md)**. (Fittingly: *the
-prompts are the spec.*)
+The spec was distilled from a log watchdog in production use, and the appendices started from its code.
+[MAKING-OF.md](MAKING-OF.md) has the main prompts that produced the spec and this folder, and what a
+later review changed.
 
 ## License
 

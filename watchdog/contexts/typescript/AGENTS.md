@@ -9,7 +9,7 @@ You are **not** given a watchdog or any of its internals. You are given a normal
 - `services/` — working clients you wire together. Read each file for its API; in short:
   - `log_store.FileLogStore(path).fetch()` → `[{ts, level, text}, ...]`
   - `triage_model.FakeTriage().cluster(lines)` → `Incident[]` (`{slug, severity, confidence, rootCause, summary, affectedFiles, sampleLines, occurrences}`)
-  - `sandbox.LocalSandbox(root)` → `.writeFiles({path: content})`, `.runTests()` → `{passed, output}`, `.diff()` → string, `.cleanup()`
+  - `sandbox.LocalSandbox(root)` → `.dir`, `.writeFiles({path: content})`, `.runTests()` → `{passed, output}`, `.diff()` → string, `.changedFiles()` → `{path: content}`, `.cleanup()` (edits made directly under `.dir` count too)
   - `coding_agent.CannedCodingAgent().attemptFix(incident, sandbox)` → `FixResult` (`{status, diff, files, smokePassed, ...}`)
   - `code_host.LocalCodeHost(prsDir).openPr(slug, title, body, diff, files)` → url
   - `notifier.ConsoleNotifier().send(report)`
@@ -36,5 +36,14 @@ this single-pass demo the triage clustering is enough.
 ## Verify
 
 ```bash
-node demo.ts     # must end with "HEALED"; non-zero exit on any failure
+node demo.ts     # must end with "LOOP CLOSED"; non-zero exit on any failure
 ```
+
+Needs Node 22.18+ (or 22.6+ as `node --experimental-strip-types demo.ts`; the demo passes the flag on
+to every process it starts). Before it runs `watchdog.ts`, the demo appends three lines to `app.log`
+that the stand-in triage classifies as a benign warning (noop), a low-confidence warning, and an error
+whose canned fix fails the app's tests, so the gates in step 3 have something to decide. It then
+merges the PR in a temporary copy and checks the result: the KeyError is gone, the app's tests pass,
+each record without a price is still named in the log at WARN or ERROR, and a second watchdog pass
+over the fixed app opens no new PR. These checks are written for the stand-ins in `services/`; with a
+real triage model or coding agent, run your own acceptance (ESSENCE §14).

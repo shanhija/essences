@@ -4,3 +4,14 @@ __pycache__/
 venv/
 .pytest_cache/
 .DS_Store
+
+# secrets (docker compose reads .env automatically)
+.env
+.env.*
+!.env.example
+
+# terminal recordings capture the prompt, hostname and account
+*.cast
+
+# a coding agent's local settings
+**/.claude/settings.local.json

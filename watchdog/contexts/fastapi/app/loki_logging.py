@@ -30,7 +30,7 @@ class LokiHandler(logging.Handler):
             return
         try:
             # format() includes the traceback when record.exc_info is set, so the
-            # pushed line carries "KeyError: '<key>'" and the app/main.py frame.
+            # pushed line carries the exception and its stack frames.
             line = self.format(record)
             ts = str(time.time_ns())
             payload = {

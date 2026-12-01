@@ -1,5 +1,16 @@
 # Reference build: a watchdog service from the `fastapi` context
 
+> **Demo only.** Do not point this at a system you care about. The coding agent it starts runs as
+> the same user as the service, so it can read the service's environment (including the API key)
+> and its data. This build was **not regenerated** from the current spec. Since it was published,
+> three things were changed by hand: `watchdog/Dockerfile` now runs the service as a non-root user
+> (as root, the coding-agent CLI refused to start, so every fix attempt ended `crashed`), every
+> port in `docker-compose.yml` is published on 127.0.0.1 only (`APP_PORT`, `LOKI_PORT`,
+> `GRAFANA_PORT` and `WATCHDOG_PORT` change the host ports), and the Loki and Grafana images were
+> updated. **A fix attempt has not been re-run in this build since these changes.** If you ran an
+> earlier version, remove the old volume first (`docker compose down -v`), because it was created
+> as root.
+
 **This is an *output*, not a context.** It's the result of handing a fresh Claude agent the spec plus the
 plain [`fastapi`](../../contexts/fastapi/) environment and saying *"build me a service from this essence in
 this context."* It's here so you can see what a finished build looks like — including the decisions the

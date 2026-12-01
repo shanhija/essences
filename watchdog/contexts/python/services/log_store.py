@@ -1,5 +1,7 @@
 """Log store — reads the JSON-lines log the app writes. Your real log
 aggregation (Loki/CloudWatch/ELK/...) goes here instead. ESSENCE §4A."""
+from __future__ import annotations
+
 import json
 import os
 

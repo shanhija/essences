@@ -1,5 +1,4 @@
-// A fixed batch of input records the ingest job processes. Two of them
-// (100102, 100104) are missing a 'price' field — that's what trips the bug.
+// A fixed batch of input records the ingest job processes.
 export interface Rec {
   id: number;
   name?: string;

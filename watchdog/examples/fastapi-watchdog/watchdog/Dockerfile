@@ -24,6 +24,13 @@ RUN pip install --no-cache-dir -r watchdog-requirements.txt
 COPY app ./app
 COPY watchdog ./watchdog
 
+# Run as an unprivileged user. As root, the coding-agent CLI refuses its headless
+# permission flag, so every fix attempt ended `crashed`. Only /data (the volume) and
+# /srv/watchdog_data are writable; /srv itself, the pristine source the sandboxes copy
+# from, stays read-only to the service and to the agent it starts.
+RUN useradd -m -u 1000 watchdog && mkdir -p /data /srv/watchdog_data && chown -R watchdog /data /srv/watchdog_data
+USER watchdog
+
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8080
 

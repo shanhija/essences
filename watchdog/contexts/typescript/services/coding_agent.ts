@@ -32,12 +32,17 @@ export class CannedCodingAgent {
     }
     return {
       status: passed ? "succeeded" : "smoke_failed",
-      diff, files: fix, smokePassed: passed, smokeOutput: output,
+      diff, files: sandbox.changedFiles(), smokePassed: passed, smokeOutput: output,
       narrative: "applied the fix and ran the app's tests in the sandbox",
     };
   }
 }
 
+// REAL coding-agent adapter: IMPLEMENT ME (ESSENCE §4E, §6.2). Run your coding
+// CLI with its working directory set to `sandbox.dir` and the incident inlined in
+// the prompt. The CLI edits files there directly; afterwards read the result with
+// `sandbox.runTests()`, `sandbox.diff()` and `sandbox.changedFiles()`, which see
+// direct edits as well as `writeFiles`.
 export class CLICodingAgent {
   attemptFix(_incident: Incident, _sandbox: LocalSandbox): FixResult {
     throw new Error("Wire your coding agent — ESSENCE.md §6.2.");

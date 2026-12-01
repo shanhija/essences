@@ -1,8 +1,5 @@
 """The app's own tests.
 
-These cover the happy paths and pass against the current code (they only ask for keys
-that exist). The missing-key case currently 500s — see app/main.py:get_item.
-
 Run them:  python -m pytest app/tests -q
 """
 from fastapi.testclient import TestClient

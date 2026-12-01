@@ -2,6 +2,8 @@
 app's tests (the smoke gate). `CannedCodingAgent` recognizes a small set of
 seeded bugs and applies the known fix. A real agent investigates and writes the
 patch itself — implement `CLICodingAgent` (ESSENCE §4E, §6.2)."""
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 
 from services._fixes import CANNED_FIXES
@@ -32,14 +34,17 @@ class CannedCodingAgent:
             return FixResult(status="diff_empty", smoke_output=out, narrative="no change produced")
         return FixResult(
             status="succeeded" if passed else "smoke_failed",
-            diff=diff, files=fix, smoke_passed=passed, smoke_output=out,
+            diff=diff, files=sandbox.changed_files(), smoke_passed=passed, smoke_output=out,
             narrative="applied the fix and ran the app's tests in the sandbox",
         )
 
 
 class CLICodingAgent:
     """REAL coding-agent adapter — IMPLEMENT ME (ESSENCE §4E, §6.2). Run your
-    coding CLI against the sandbox with the incident inlined; return diff + smoke."""
+    coding CLI with its working directory set to `sandbox.dir` and the incident
+    inlined in the prompt. The CLI edits files there directly; afterwards read the
+    result with `sandbox.run_tests()`, `sandbox.diff()` and `sandbox.changed_files()`,
+    which see direct edits as well as `write_files`."""
 
     def attempt_fix(self, incident, sandbox) -> FixResult:
         raise NotImplementedError("Wire your coding agent — ESSENCE.md §6.2.")

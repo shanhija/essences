@@ -35,8 +35,10 @@ When it's built, the whole loop runs:
 ```bash
 python3 run_app.py     # the buggy app logs errors
 python3 watchdog.py    # the watchdog opens a PR that fixes app/ingest.py
-python3 demo.py        # BEFORE -> watchdog -> merge the PR -> AFTER (errors gone)
+python3 demo.py        # BEFORE -> watchdog -> merge the PR -> AFTER, ends with LOOP CLOSED
 ```
 
-`python3 demo.py` is the proof: a bug becomes a log becomes a fix becomes a PR, and merging that PR
-makes the app run clean. Needs only **Python 3.9+**, no dependencies. See [`AGENTS.md`](AGENTS.md).
+`python3 demo.py` checks the loop: a bug becomes a log becomes a fix becomes a PR, and merging that
+PR removes the KeyError while every record without a price is still reported. Triage and the fix are
+stand-ins here (no model runs), so the demo checks your wiring and its gates, not a model. Needs only
+**Python 3.9+**, no dependencies. See [`AGENTS.md`](AGENTS.md).

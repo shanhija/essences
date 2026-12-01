@@ -83,4 +83,4 @@ with the default chosen. **All are overridable by environment variable** — see
 
 Start with auto-PR off (current default): you immediately stop missing errors and get tested
 draft fixes in `REPORTS_DIR`. When you trust it, wire a code host + token and flip
-`AUTO_PR_ENABLED=true` to get the full self-healing loop into your review branch.
+`AUTO_PR_ENABLED=true` to get fixes opened as PRs into your review branch.

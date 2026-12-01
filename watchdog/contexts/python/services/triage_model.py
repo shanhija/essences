@@ -1,9 +1,11 @@
 """Triage model — clusters log lines into incidents and classifies them.
 
 `FakeTriage` is deterministic and needs no API key: it groups by a normalized
-signature and recognizes a couple of known error shapes. A real model reads the
+signature and recognizes a few known line shapes. A real model reads the
 content instead — implement `LLMTriage` (ESSENCE §6.1).
 """
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass, field
 
@@ -21,8 +23,10 @@ class Incident:
 
 
 class FakeTriage:
+    LEVELS = ("WARN", "WARNING", "ERROR")  # WARN and WARNING are the same level here
+
     def cluster(self, lines: list[dict]) -> list[Incident]:
-        errs = [l for l in lines if l.get("level") in ("WARN", "ERROR")]
+        errs = [l for l in lines if l.get("level") in self.LEVELS]
         groups: dict[str, list[dict]] = {}
         for l in errs:
             groups.setdefault(self._signature(l["text"]), []).append(l)
@@ -40,6 +44,19 @@ class FakeTriage:
                 slug="ingest-price-keyerror", severity="medium", confidence="high",
                 root_cause="app/ingest.py assumes every record has a 'price' and drops the ones that don't",
                 summary="Ingest drops records missing a 'price' field (logging an error for each)",
+                affected_files=["app/ingest.py"], sample_lines=samples, occurrences=len(ls),
+            )
+        if "benign" in text:
+            return Incident(
+                slug="cache-miss-benign", severity="noop", confidence="high",
+                root_cause="expected on a cold start", summary=text[:80],
+                affected_files=[], sample_lines=samples, occurrences=len(ls),
+            )
+        if "ZeroDivisionError" in text:
+            return Incident(
+                slug="ingest-average-zerodiv", severity="medium", confidence="high",
+                root_cause="app/ingest.py divides by a batch size that can be zero",
+                summary="Ingest raises ZeroDivisionError on an empty batch",
                 affected_files=["app/ingest.py"], sample_lines=samples, occurrences=len(ls),
             )
         return Incident(

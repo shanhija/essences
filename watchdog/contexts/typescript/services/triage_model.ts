@@ -1,6 +1,6 @@
 // Triage model — clusters log lines into incidents and classifies them.
 // `FakeTriage` is deterministic (no API key): it groups by a normalized
-// signature and recognizes a couple of known error shapes. A real model reads
+// signature and recognizes a few known line shapes. A real model reads
 // the content instead — implement `LLMTriage` (ESSENCE §6.1).
 
 type Line = { level: string; text: string };
@@ -16,9 +16,11 @@ export interface Incident {
   occurrences: number;
 }
 
+const LEVELS = new Set(["WARN", "WARNING", "ERROR"]); // WARN and WARNING are the same level here
+
 export class FakeTriage {
   cluster(lines: Line[]): Incident[] {
-    const errs = lines.filter((l) => l.level === "WARN" || l.level === "ERROR");
+    const errs = lines.filter((l) => LEVELS.has(l.level));
     const groups = new Map<string, Line[]>();
     for (const l of errs) {
       const sig = l.text.replace(/\d+/g, "#"); // mask numbers so ids don't split a bug
@@ -40,6 +42,21 @@ export class FakeTriage {
         slug: "ingest-price-keyerror", severity: "medium", confidence: "high",
         rootCause: "app/ingest.ts assumes every record has a 'price' and drops the ones that don't",
         summary: "Ingest drops records missing a 'price' field (logging an error for each)",
+        affectedFiles: ["app/ingest.ts"], sampleLines: samples, occurrences: ls.length,
+      };
+    }
+    if (text.includes("benign")) {
+      return {
+        slug: "cache-miss-benign", severity: "noop", confidence: "high",
+        rootCause: "expected on a cold start", summary: text.slice(0, 80),
+        affectedFiles: [], sampleLines: samples, occurrences: ls.length,
+      };
+    }
+    if (text.includes("ZeroDivisionError")) {
+      return {
+        slug: "ingest-average-zerodiv", severity: "medium", confidence: "high",
+        rootCause: "app/ingest.ts divides by a batch size that can be zero",
+        summary: "Ingest raises ZeroDivisionError on an empty batch",
         affectedFiles: ["app/ingest.ts"], sampleLines: samples, occurrences: ls.length,
       };
     }

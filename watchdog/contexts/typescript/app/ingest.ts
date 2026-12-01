@@ -1,5 +1,5 @@
-// Tiny data-ingest job — the service the watchdog watches (and will patch).
-// It sums the prices in a batch of records.
+// Tiny data-ingest job: the service the watchdog watches (and will patch).
+// It sums the prices in a batch of records and logs a summary line.
 import { emit } from "./applog.ts";
 import { RECORDS, type Rec } from "./records.ts";
 
@@ -7,7 +7,6 @@ export function process(records: Rec[]): { total: number; processed: number } {
   let total = 0;
   let processed = 0;
   for (const r of records) {
-    // BUG: assumes every record has a 'price'; drops the ones that don't.
     if (r.price === undefined) {
       emit("ERROR", `KeyError: "price" while processing record id=${r.id} (app/ingest.ts)`);
       continue;

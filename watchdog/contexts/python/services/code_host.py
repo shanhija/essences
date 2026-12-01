@@ -1,6 +1,8 @@
 """Code host — opens pull requests. This fake records each PR under `.prs/<slug>/`
 (a human-readable patch + the patched file contents, so a reviewer can merge it).
 Swap for your git host's PR API (ESSENCE §4H)."""
+from __future__ import annotations
+
 import json
 import os
 

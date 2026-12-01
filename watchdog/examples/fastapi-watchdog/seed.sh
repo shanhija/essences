@@ -2,11 +2,11 @@
 # Generate traffic against the kvstore app so Loki has both healthy and ERROR logs.
 # Some requests hit keys that don't exist -> KeyError -> 500 -> an ERROR line in Loki.
 #
-#   ./seed.sh                      # against http://localhost:8000
+#   ./seed.sh                      # against http://localhost:${APP_PORT:-8000}
 #   ./seed.sh http://host:8000     # against a custom base URL
 set -euo pipefail
-BASE="${1:-http://localhost:8000}"
-LOKI="${LOKI_URL:-http://localhost:3100}"
+BASE="${1:-http://localhost:${APP_PORT:-8000}}"
+LOKI="${LOKI_URL:-http://localhost:${LOKI_PORT:-3100}}"
 
 echo "seeding traffic against $BASE ..."
 curl -fsS "$BASE/items/hello" >/dev/null && echo "  ok    GET  /items/hello"

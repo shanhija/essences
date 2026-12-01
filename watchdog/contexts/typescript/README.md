@@ -34,18 +34,21 @@ own code**, opens a PR via the code host, and reports via the notifier. Then:
 ```bash
 node run_app.ts     # the buggy app logs errors
 node watchdog.ts    # the watchdog opens a PR that fixes app/ingest.ts
-node demo.ts        # BEFORE -> watchdog -> merge the PR -> AFTER (errors gone)
+node demo.ts        # BEFORE -> watchdog -> merge the PR -> AFTER, ends with LOOP CLOSED
 ```
 
 ## Running it
 
-Needs **Node ≥ 22.6** — it runs `.ts` directly via native type-stripping, **no install required**
-(on Node 22.6–23.5 add `--experimental-strip-types`; on 23.6+/24 it's the default). Optional
+Needs **Node 22.18+** (or 23.6+), which runs `.ts` directly via native type-stripping, **no install
+required**. On Node 22.6 to 22.17 and 23.0 to 23.5, add the flag: `node --experimental-strip-types
+demo.ts` (the demo passes it on to the app, the watchdog and the tests it starts). Optional
 type-checking is the only thing that needs deps:
 
 ```bash
 npm install && npm run typecheck
 ```
 
-`node demo.ts` is the proof: a bug becomes a log becomes a fix becomes a PR, and merging it makes the
-app run clean. See [`AGENTS.md`](AGENTS.md).
+`node demo.ts` checks the loop: a bug becomes a log becomes a fix becomes a PR, and merging it removes
+the KeyError while every record without a price is still reported. Triage and the fix are stand-ins
+here (no model runs), so the demo checks your wiring and its gates, not a model. See
+[`AGENTS.md`](AGENTS.md).

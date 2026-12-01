@@ -26,13 +26,14 @@ export ANTHROPIC_API_KEY=sk-ant-...        # the triage model + coding agent nee
 docker compose up --build                   # brings up loki, app, watchdog, grafana
 ./seed.sh                                    # generate some kvstore errors (the KeyError bug)
 # watch the watchdog work:
-curl -s localhost:8080/metrics | python3 -m json.tool
-ls watchdog_data/reports                     # (inside the watchdog-data volume) one report per incident
+curl -s localhost:${WATCHDOG_PORT:-8080}/metrics | python3 -m json.tool
+docker compose exec watchdog ls /data/reports   # one report per incident (in the watchdog-data volume)
 ```
 
 With auto-PR off (the default), each actionable incident produces a Markdown report with the
 root cause, the **tested diff**, the smoke result, and the agent's narrative. Flip
-`AUTO_PR_ENABLED=true` (plus a code host + token) for the full self-healing loop.
+`AUTO_PR_ENABLED=true` (plus a code host + token) for the PR path, which is not finished: pushing the
+branch to a real remote is not wired (see [`DECISIONS.md`](DECISIONS.md)).
 
 ## Operate it (ESSENCE §7)
 

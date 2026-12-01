@@ -9,7 +9,7 @@ You are **not** given a watchdog or any of its internals. You are given a normal
 - `services/` — working clients you wire together. Read each file for its API; in short:
   - `log_store.FileLogStore(path).fetch()` → `[{ts, level, text}, ...]`
   - `triage_model.FakeTriage().cluster(lines)` → `[Incident(slug, severity, confidence, root_cause, summary, affected_files, sample_lines, occurrences), ...]`
-  - `sandbox.LocalSandbox(root)` → `.write_files({path: content})`, `.run_tests()` → `(passed, output)`, `.diff()` → str, `.cleanup()`
+  - `sandbox.LocalSandbox(root)` → `.dir`, `.write_files({path: content})`, `.run_tests()` → `(passed, output)`, `.diff()` → str, `.changed_files()` → `{path: content}`, `.cleanup()` (edits made directly under `.dir` count too)
   - `coding_agent.CannedCodingAgent().attempt_fix(incident, sandbox)` → `FixResult(status, diff, files, smoke_passed, ...)`
   - `code_host.LocalCodeHost(prs_dir).open_pr(slug, title, body, diff, files)` → url
   - `notifier.ConsoleNotifier().send(report_dict)`
@@ -35,5 +35,13 @@ the triage model's clustering is enough, but read ESSENCE §5/§12 if you want t
 ## Verify
 
 ```bash
-python3 demo.py     # must end with "HEALED"; exits non-zero on any failure
+python3 demo.py     # must end with "LOOP CLOSED"; exits non-zero on any failure
 ```
+
+Needs Python 3.9+ and nothing else. Before it runs `watchdog.py`, the demo appends three lines to
+`app.log` that the stand-in triage classifies as a benign warning (noop), a low-confidence warning,
+and an error whose canned fix fails the app's tests, so the gates in step 3 have something to decide.
+It then merges the PR in a temporary copy and checks the result: the KeyError is gone, the app's
+tests pass, each record without a price is still named in the log at WARN or ERROR, and a second
+watchdog pass over the fixed app opens no new PR. These checks are written for the stand-ins in
+`services/`; with a real triage model or coding agent, run your own acceptance (ESSENCE §14).

@@ -1,7 +1,6 @@
-"""Tiny data-ingest job — the service the watchdog watches (and will patch).
+"""Tiny data-ingest job: the service the watchdog watches (and will patch).
 
-It sums the prices in a batch of records. BUG: it assumes every record has a
-'price', so records that don't are dropped (and an error is logged for each).
+It sums the prices in a batch of records and logs a summary line.
 """
 from app.applog import emit
 from app.records import RECORDS
@@ -15,7 +14,7 @@ def process(records):
             price = r["price"]
         except KeyError:
             emit("ERROR", f'KeyError: "price" while processing record id={r["id"]} (app/ingest.py)')
-            continue  # the record is dropped — that's the bug
+            continue
         total += price
         processed += 1
     return total, processed

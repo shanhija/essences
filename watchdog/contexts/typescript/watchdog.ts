@@ -11,7 +11,7 @@
 //       -> opens a PR with the fix (code host)
 //       -> reports it (notifier)
 //
-// Goal: `node demo.ts` ends with "HEALED". See AGENTS.md for the service APIs and
+// Goal: `node demo.ts` ends with "LOOP CLOSED". See AGENTS.md for the service APIs and
 // ESSENCE.md §4 for the pipeline (and §2 — never touch the real working tree; a
 // human merges the PR).
 

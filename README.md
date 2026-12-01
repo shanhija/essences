@@ -14,7 +14,7 @@ the business they serve.
 
 | Essence | What it regrows | Prove a build with |
 |---|---|---|
-| [watchdog/](watchdog/) | A service that watches your logs, clusters errors into incidents, drafts a small tested fix in a sandbox and opens it as a pull request for a human to approve. | `demo` in a [context](watchdog/contexts/): a real bug found and fixed, in Python and in TypeScript |
+| [watchdog/](watchdog/) | A service that watches your logs, clusters errors into incidents, drafts a small tested fix in a sandbox and opens it as a pull request for a human to approve. | `demo` in a stdlib [context](watchdog/contexts/): a wiring check with stand-in services, in Python and in TypeScript |
 | [crm/](crm/) | A sales CRM kept as plain-text records in git, edited mostly by an AI coding agent through a validating tool, read by the human in a live web UI, with a morning briefing. | [crm/context/acceptance.py](crm/context/acceptance.py) against the built command-line tool |
 | [ideas-register/](ideas-register/) | An ideas register for a set of code repositories: one plain-text file per improvement idea in its own git repository, read and written by coding agents through a validating tool, carried from first mention through study, adoption against the code and build to closure, and checked against the branches and worktrees on disk. | the live run in [ideas-register/context/](ideas-register/context/AGENTS.md): one idea driven to `done`, with the drift checks matching the disk at every step |
 
