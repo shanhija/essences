@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""The pre-commit hook (essence section 8): check the records as staged (read from the index,
+so an unstaged fix does not hide a staged error), regenerate pipeline.md from the staged
+records, and stage pipeline.md and nothing else.
+
+Enable it in a records repository with
+    git config core.hooksPath <this build>/hooks
+or by linking .git/hooks/pre-commit to this file. It finds the crm package beside its own
+folder, so it runs on a bare Python with nothing installed."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from crm.cli import main  # noqa: E402
+from crm.store import ROLLUP  # noqa: E402
+
+if main(["check", "--staged"]) != 0:
+    print("pre-commit: the staged records have problems (above); fix them and stage the fix",
+          file=sys.stderr)
+    sys.exit(1)
+if main(["gen", "--staged"]) != 0:
+    sys.exit(1)
+sys.exit(subprocess.run(["git", "add", "--", ROLLUP]).returncode)
