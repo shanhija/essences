@@ -1,0 +1,94 @@
+# A small FastAPI service shipping its logs to Loki.
+#
+#   docker compose up --build    # app on :8000, Loki on :3100, Grafana on :3000
+#   ./seed.sh                     # generate some traffic
+#   (the watchdog service watches the errors; reports land in its /data volume, ops on :8080)
+#
+# Every port is published on 127.0.0.1 only: Loki has no auth and Grafana gives anonymous
+# visitors Admin. Change a host port with APP_PORT, LOKI_PORT or GRAFANA_PORT.
+services:
+  loki:
+    image: grafana/loki:3.7.9
+    command: -config.file=/etc/loki/loki-config.yaml
+    ports:
+      - "127.0.0.1:${LOKI_PORT:-3100}:3100"
+    volumes:
+      - ./loki-config.yaml:/etc/loki/loki-config.yaml:ro
+
+  app:
+    build: .
+    environment:
+      LOKI_URL: http://loki:3100
+      APP_SERVICE: kvstore
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    depends_on:
+      - loki
+
+  # Optional: eyeball the logs at http://localhost:3000 (anonymous admin, no login).
+  # Add Loki as a data source pointed at http://loki:3100, query: {service="kvstore"}.
+  grafana:
+    image: grafana/grafana:13.3.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - loki
+
+  # The watchdog: polls Loki for kvstore errors, clusters them into incidents, drafts small tested
+  # fixes in a throwaway sandbox, and reports them (+ opens PRs into the review branch when enabled).
+  # See WATCHDOG.md. Fails fast at startup if a required credential is missing.
+  watchdog:
+    build:
+      context: .
+      dockerfile: watchdog/Dockerfile
+    environment:
+      LOKI_URL: http://loki:3100
+      WATCHDOG_RULES: '{"kvstore": "{service=\"kvstore\",level=~\"ERROR|CRITICAL\"}"}'
+      # Where the pristine production copy comes from, per fix attempt. Preferred: a git remote
+      # (fresh clone each time). Fallback (this repo has no remote yet): the read-only mount below.
+      WATCHDOG_SOURCE_REPO_URL: ${WATCHDOG_SOURCE_REPO_URL:-}
+      WATCHDOG_SOURCE_DIR: /source
+      WATCHDOG_PRODUCTION_BRANCH: ${WATCHDOG_PRODUCTION_BRANCH:-main}
+      WATCHDOG_REVIEW_BRANCH: ${WATCHDOG_REVIEW_BRANCH:-integration}
+      WATCHDOG_SMOKE_COMMAND: python -m pytest app/tests -q
+      # Model auth for triage + the coding agent: one of these (or mount a CLI credential, below).
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      WATCHDOG_TRIAGE_BACKEND: ${WATCHDOG_TRIAGE_BACKEND:-claude-cli}
+      # Coding agent: claude-code (default) or vibe (Mistral Vibe; needs MISTRAL_API_KEY). Triage
+      # stays on Claude either way.
+      WATCHDOG_AGENT_BACKEND: ${WATCHDOG_AGENT_BACKEND:-claude-code}
+      WATCHDOG_VIBE_MODEL: ${WATCHDOG_VIBE_MODEL:-mistral-large-4}
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+      # Pull requests: off until you wire a code host and trust the drafts.
+      WATCHDOG_AUTO_PR: ${WATCHDOG_AUTO_PR:-false}
+      WATCHDOG_CODE_HOST: ${WATCHDOG_CODE_HOST:-none}
+      WATCHDOG_CODE_HOST_TOKEN: ${WATCHDOG_CODE_HOST_TOKEN:-}
+      WATCHDOG_GITHUB_REPO: ${WATCHDOG_GITHUB_REPO:-}
+      # Reports: files under /data/reports by default; set smtp + the SMTP vars for email.
+      WATCHDOG_NOTIFIER: ${WATCHDOG_NOTIFIER:-file}
+      WATCHDOG_SMTP_HOST: ${WATCHDOG_SMTP_HOST:-}
+      WATCHDOG_SMTP_USER: ${WATCHDOG_SMTP_USER:-}
+      WATCHDOG_SMTP_PASSWORD: ${WATCHDOG_SMTP_PASSWORD:-}
+      WATCHDOG_MAIL_FROM: ${WATCHDOG_MAIL_FROM:-}
+      WATCHDOG_MAIL_TO: ${WATCHDOG_MAIL_TO:-}
+      WATCHDOG_ADMIN_TOKEN: ${WATCHDOG_ADMIN_TOKEN:-}
+      # WATCHDOG_CLAUDE_CREDENTIALS: /run/secrets/claude-credentials.json
+    volumes:
+      - ./:/source:ro                    # read-only; copied fresh per attempt, never edited in place
+      - watchdog-data:/data
+      # A logged-in CLI instead of a key — mount the credential file read-only (still in the container):
+      # - ${HOME}/.claude/.credentials.json:/run/secrets/claude-credentials.json:ro
+    ports:
+      - "127.0.0.1:${WATCHDOG_PORT:-8080}:8080"   # ops: /healthz /readyz /metrics /incidents
+    restart: unless-stopped
+    stop_grace_period: 16m               # longer than the agent's 900 s wall-clock cap
+    depends_on:
+      - loki
+
+volumes:
+  watchdog-data:

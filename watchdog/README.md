@@ -24,7 +24,8 @@ can hand it to a coding agent and have it rebuild the system in your own environ
 - **The [`fastapi/`](contexts/fastapi/) context** has no stand-ins: a FastAPI app logging to Loki,
   and a model for triage and fixes. One fresh agent's build of it is in
   [`examples/fastapi-watchdog/`](examples/fastapi-watchdog/), marked demo only.
-- **Only Claude Code has been tried**, both to build from the spec and as the watchdog's coding agent.
+- **Two coding agents have been tried**, Claude Code and Mistral Vibe, both to build from the spec
+  and as the watchdog's coding agent ([`examples/`](examples/)). Triage has only run on Claude.
 
 ## The demo
 
@@ -62,7 +63,7 @@ It prints `LOOP CLOSED` when all of that holds.
 |---|---|---|---|
 | [`contexts/python/`](contexts/python/) | Python 3.9+, standard library only | `watchdog.py` | `python3 demo.py` |
 | [`contexts/typescript/`](contexts/typescript/) | Node 22.18+, no install (22.6+ with `--experimental-strip-types`) | `watchdog.ts` | `node demo.ts` |
-| [`contexts/fastapi/`](contexts/fastapi/) | Python, FastAPI, Loki in Docker Compose, a model API key | a watchdog service in `docker-compose.yml` | drive a real error through it end to end |
+| [`contexts/fastapi/`](contexts/fastapi/) | Python, FastAPI, Loki in Docker Compose, model access | a watchdog service in `docker-compose.yml` | drive a real error through it end to end |
 
 What to expect:
 
@@ -72,9 +73,9 @@ What to expect:
 - **The agent may ask before it builds.** The spec tells it to map each role to what your environment
   has and to ask, with suggestions, where something is missing. Answer, or tell it to go with its
   recommendations.
-- **A real build costs real money.** In a review in November 2026, a fresh agent given the fastapi context
-  wrote about 2,200 lines plus tests for about $4.70 on Claude Opus 5.5, its own live test calls
-  included, and its compose stack worked on the first run.
+- **A real build costs real money.** On 2026-12-01 a fresh agent given the fastapi context wrote about
+  3,300 lines plus 1,100 lines of tests in 31 minutes, for about $6.70 at list price on Claude Opus 5.5,
+  its own live test calls included, and its compose stack worked on the first run.
 
 ## Security
 
@@ -87,10 +88,12 @@ code-host token, no route to production, a diff the orchestrator checks before i
 incident; only an operator's mute suppresses a pattern for good, because in the review a log line that
 asked to be ignored was classed as benign three times out of three.
 
-The example in [`examples/fastapi-watchdog/`](examples/fastapi-watchdog/) predates those rules and is
-**demo only**: its coding agent runs as the same user as the service. Every port in the compose files
-here is published on 127.0.0.1 only, since Loki has no authentication and Grafana lets anonymous
-visitors in as Admin.
+The example in [`examples/fastapi-watchdog/`](examples/fastapi-watchdog/) was rebuilt from 1.0.0 and is
+still **demo only**: its coding agent runs as an unprivileged user inside the watchdog's own container, so
+it shares that container's network and holds the model credential. Every port in the compose files here
+is published on 127.0.0.1 only, since Loki has no authentication and Grafana lets anonymous visitors in as
+Admin. How to report a vulnerability, and the prompt-injection tests run against that example, are in
+[`../SECURITY.md`](../SECURITY.md).
 
 ## How a context is laid out
 

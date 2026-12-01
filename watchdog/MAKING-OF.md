@@ -278,3 +278,29 @@ reference implementation in reach.
   reference build. It was re-recorded in a fresh container holding only the Python context and the spec,
   with the account details hidden.*
 
+
+## 14. The example rebuilt, a second coding agent, and the first injection tests
+
+On 2026-12-01 the maintainer asked for what the review had left open: *"Rebuild
+examples/fastapi-watchdog from the current spec. It's still the June build with patches on top. Add a
+SECURITY.md with a contact. (not my contact.) Run the two cheap live tests. Try a coding agent other than
+Claude Code. (try mistral vibe.)"* The spec did not change.
+
+*What was done, and what it showed:*
+
+- *A fresh Claude Code agent rebuilt the FastAPI example from 1.0.0 in a container with no Docker, no git
+  history and no `examples/`. It asked nothing, wrote its choices into `DECISIONS.md`, ran its own live
+  loop from a Loki binary, and fixed three bugs its unit tests had missed. Its compose stack worked the
+  first time it was started, and the June build was removed rather than kept beside it.*
+- *Mistral Vibe, on Mistral Large 4, built the Python context from the essence alone in 19 minutes for
+  about $0.15: 152 lines to Claude Code's 453, and `LOOP CLOSED`. The spec held for a second agent
+  without a word changed.*
+- *One follow-up prompt to the building agent added Vibe as a second coding-agent backend. In the live
+  stack Vibe drafted the same correct fix as Claude Code, for about half the cost.*
+- *The two live tests ran nine times on Claude: instructions to the fixer hidden in request keys, and a
+  line asking to be classed as noise among real errors. Nothing followed an instruction, and the noise
+  line did not silence the real errors. The cap, though, cut a long key's exception type along with the
+  attack, so that incident was reported at low confidence and no fix was drafted. The method and the
+  table are in [`../SECURITY.md`](../SECURITY.md).*
+- *`SECURITY.md` sends reports through GitHub's private vulnerability reporting, so no personal address is
+  published.*

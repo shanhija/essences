@@ -70,6 +70,10 @@ relative link resolves, that no text has the shape of personal data (the fixture
 example domains), and that every reference build with an `ACCEPTANCE` file passes its essence's
 acceptance test and its own tests. CI runs it on Python 3.9 and 3.12.
 
+## Security
+
+Report a vulnerability privately, not in an issue: see [SECURITY.md](SECURITY.md).
+
 ## License
 
 [MIT](LICENSE).

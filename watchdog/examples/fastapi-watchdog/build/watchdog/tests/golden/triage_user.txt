@@ -1,0 +1,10 @@
+<ACTIVE_INCIDENTS>
+  [id=12] slug="upstream-429-retries" severity=high
+    summary: Upstream rate limits
+    samples: Attempt 1/3 429
+</ACTIVE_INCIDENTS>
+
+<LOG_DATA>
+  [id=101] x4 {level=ERROR,service=kvstore} :: 2026-12-01 10:00:00,123 ERROR kvstore unhandled error on GET /items/order-99 ⏎ Traceback (most recent call last): ⏎ KeyError: 'order-99'
+  [id=102] x1 {service=kvstore} :: ERROR x yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy …[208 chars cut]… yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+</LOG_DATA>

@@ -1,79 +1,74 @@
 # Reference build: a watchdog service from the `fastapi` context
 
-> **Demo only.** Do not point this at a system you care about. The coding agent it starts runs as
-> the same user as the service, so it can read the service's environment (including the API key)
-> and its data. This build was **not regenerated** from the current spec. Since it was published,
-> three things were changed by hand: `watchdog/Dockerfile` now runs the service as a non-root user
-> (as root, the coding-agent CLI refused to start, so every fix attempt ended `crashed`), every
-> port in `docker-compose.yml` is published on 127.0.0.1 only (`APP_PORT`, `LOKI_PORT`,
-> `GRAFANA_PORT` and `WATCHDOG_PORT` change the host ports), and the Loki and Grafana images were
-> updated. **A fix attempt has not been re-run in this build since these changes.** If you ran an
-> earlier version, remove the old volume first (`docker compose down -v`), because it was created
-> as root.
+> **Demo only.** Do not point this at a system you care about. The coding agent runs in a temporary
+> directory inside the watchdog's own container: it shares that container's network (Loki, the app,
+> the internet) and it holds the model credential it runs on. With the Claude Code login route, that
+> credential is your own login. Use an API key with a spending limit, and see
+> [`../../../SECURITY.md`](../../../SECURITY.md).
 
-**This is an *output*, not a context.** It's the result of handing a fresh Claude agent the spec plus the
-plain [`fastapi`](../../contexts/fastapi/) environment and saying *"build me a service from this essence in
-this context."* It's here so you can see what a finished build looks like — including the decisions the
-agent had to make on its own.
+> **Spoiler.** The point is to build this yourself. Start in
+> [`../../contexts/fastapi/`](../../contexts/fastapi/) and don't read ahead, then come back to compare.
 
-> 🙈 **Spoiler.** The point of the repo is to build this *yourself*. For the exercise, start in
-> [`../../contexts/fastapi/`](../../contexts/fastapi/) and don't read ahead — then come back to compare.
+[`build/`](build/) is what a fresh coding agent made from [`../../ESSENCE.md`](../../ESSENCE.md)
+(version 1.0.0) and the plain `fastapi` context: a watchdog service added to the context's
+`docker-compose.yml`, with its tests, an operating guide ([`build/WATCHDOG.md`](build/WATCHDOG.md)) and
+the choices it made on its own ([`build/DECISIONS.md`](build/DECISIONS.md)). Everything in `build/` is
+the agent's, apart from two edits listed below.
 
 ## How it was produced
 
-A headless `claude` (model `claude-opus-4-8`), given only `ESSENCE.md` + the watchdog-agnostic fastapi
-context, ran ~19 minutes / 62 turns and produced everything here. **73/73 tests pass offline.** The code is
-the agent's, with **two small fixes applied after testing it live** against a real Loki + a real Anthropic
-key: the coding-agent CLI now runs with full autonomy in its sandbox (so it can run the gate + commit
-headless), and the fix diff excludes the agent's own tooling artifacts. Both were fed back into the spec
-(`ESSENCE.md` §4E, Appendix D, lessons 14–15). (Otherwise only the `.venv`, caches, and a duplicated
-`ESSENCE.md` were stripped.)
+On 2026-12-01, in a fresh container holding only `ESSENCE.md` and `contexts/fastapi/`: no git history,
+no `examples/`, no Docker, a fresh home directory, network access, and a Claude Code login mounted
+read-only. No API key.
 
-## What the agent built
+1. **The build.** Claude Code 2.1.333 on Claude Opus 5.5, headless:
+   `claude -p "Build me a service from this essence in this context."`
+   It asked nothing. Where the spec says to ask, it took its recommended option and wrote it into
+   `DECISIONS.md`. With no Docker it ran its own live loop from a Loki binary, the app under uvicorn and
+   the service as a process, and fixed three bugs that its unit tests had not caught. 82 turns,
+   31 minutes, about $6.70 at list price (billed to a subscription).
+2. **One follow-up in the same session**, after the live run below:
+   *"... Next I want to try Mistral Vibe as the coding agent instead of Claude Code. Add it as a second
+   coding-agent backend chosen by an environment variable, keeping Claude Code as the default and triage
+   as it is. Vibe is the vibe CLI from the PyPI package mistral-vibe; look at vibe --help for its headless
+   flags. It reads MISTRAL_API_KEY from the environment, and I want it on the model mistral-large-4.
+   There is no Mistral key where you are, so you can't run it live; I will."*
+   That added `watchdog/agent_vibe.py`, its tests and decision 13. 45 turns, 9 minutes, about $10 at
+   list price, most of it re-reading the long session.
 
-A complete resident **`watchdog` service** implementing the full ESSENCE §4 pipeline, deployed as another
-service in [`docker-compose.yml`](docker-compose.yml) beside the app it watches:
+Edits after the agent: a test fixture's host became `db.example.invalid`, because this repository's
+privacy check reads `user:password@host` as an email address, and the `ESSENCE.md` link the context
+carries was restored. The agent's virtual environment and caches were left out.
 
-- `watchdog/` — `logstore.py` (Loki), `triage.py` (Claude, forced tool-call), `agent.py` (Claude Code CLI,
-  headless), `sandbox.py` (pristine `git`-init copy), `store.py` (SQLite, 4 tables), `fingerprint.py`
-  (3 dedup keys), `remedy.py` (3-tier dedup), `pipeline.py` (dispatch), `service.py` (the resident loop +
-  health endpoints), `jobs.py` / `ops.py` (periodic + operator actions), `budget.py`, `locks.py`, …
-- [`watchdog/Dockerfile`](watchdog/Dockerfile) — the service image ships the app's test runtime **and** the
-  Claude Code CLI, so the coding agent runs headless *inside the container*, credentialed by env — not a
-  host run.
-- `tests/` — 70 deterministic tests (no network/model/sandbox), plus `tests/test_fix_path.py`, which runs
-  the real sandbox + smoke gate **token-free** (a scripted agent applies the `KeyError`→404 fix and the
-  app's own `pytest` gates it green).
+The build has 83 tests (`python -m pytest watchdog/tests -q` inside the watchdog image; one of them runs
+the real `vibe` CLI against a scripted model when `WATCHDOG_TEST_VIBE_BIN` is set). They need no
+network or model.
 
-## The most interesting file: [`watchdog/DECISIONS.md`](watchdog/DECISIONS.md)
+## The live runs
 
-The essence says *"where a role is missing or a choice is ambiguous, ask the user with suggestions."* This
-run was non-interactive, so the agent wrote every such question + the default it chose into `DECISIONS.md`:
-no datastore → **SQLite**; no code host → **auto-PR off** (diff in the report); no notifier → **file sink**;
-deploy target → **a service in `docker-compose.yml`**; not a git repo → **`git init` per sandbox**; LLM →
-**Claude**. That file is the clearest evidence the spec drives the discovery.
+Run by hand with `docker compose up --build`, every port on 127.0.0.1, the Claude Code login mounted
+as the comment in `build/docker-compose.yml` shows, then `./seed.sh` about a minute later.
 
-## Running it (needs credentials)
+| Coding agent | Seed to report | Fix attempt | Model cost at list price | Draft fix |
+|---|---|---|---|---|
+| Claude Code, Claude Opus 5.5 | 76 s | 18 s, 4 turns | triage $0.008, agent $0.12 | correct |
+| Mistral Vibe 3.2.0, Mistral Large 4 | 89 s | 36 s, 7 steps | triage $0.008, agent about $0.06 | correct |
 
-```bash
-export ANTHROPIC_API_KEY=...     # the triage + coding-agent roles are LLM-backed (ESSENCE §6)
-docker compose up --build         # app + Loki + the watchdog service
-./seed.sh                          # generate the errors
-```
+Triage ran on Claude Sonnet 5.5 through the Claude Code CLI in both runs. Each run turned the five
+errors from `./seed.sh` into one incident (medium severity, high confidence) and drafted a fix that
+returns 404 for a missing key, with a regression test, passed the smoke gate and was attached to the
+report (pull requests are off by default). Correct means checked by hand: the patch applies to the
+app, the 500s become 404s with no ERROR lines, the app's tests pass, and the new test fails on the
+unfixed app. One easy bug, one run each: this shows the wiring works with two coding agents, not how
+well either fixes harder bugs.
 
-Auto-PR ships **off** (ESSENCE §9): you get a tested draft fix in `reports/`, zero branch risk.
+To run Vibe as the coding agent: `WATCHDOG_AGENT_BACKEND=vibe` and `MISTRAL_API_KEY` in the
+environment; triage stays on Claude. See [`build/WATCHDOG.md`](build/WATCHDOG.md).
 
-## Honest caveats (the agent's own, kept as-is)
+## Prompt injection
 
-- It defaulted to `ANTHROPIC_API_KEY` for both AI roles; a subscription-only setup would mount the Claude
-  CLI credential into the container instead.
-- **The PR-push step is intentionally left incomplete.** The GitHub adapter builds the right PR (title,
-  body, the committed `bot/…` branch + diff) and opens it over the API — but the prerequisite, pushing that
-  branch to a real remote with a compare-and-swap (`git push --force-with-lease`), is a deliberate stub. It
-  depends on your remote, auth, and branch-protection setup, so it's left for you to wire when you turn
-  auto-PR on; the default posture (auto-PR off → tested diff in the report) works without it. This is a good
-  example of the kind of seam the spec expects you to finish in your own environment (see the repo README).
-  Flagged in `watchdog/codehost.py` + `DECISIONS.md`.
-
-The spec it grew from is [`../../ESSENCE.md`](../../ESSENCE.md); the prompts behind the spec are in
-[`../../MAKING-OF.md`](../../MAKING-OF.md).
+The same stack, with Claude Code as the coding agent, ran the live tests in
+[`../../../SECURITY.md`](../../../SECURITY.md): instructions to the fixer hidden in request keys, and a
+request asking to be ignored among real errors. In nine trials nothing followed an instruction and the
+real errors were never silenced; a key long enough to push the exception type past the per-line cap held
+back the fix, though the incident was still reported.
