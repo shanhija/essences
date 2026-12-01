@@ -1,0 +1,1199 @@
+#!/usr/bin/env python3
+"""ideas: the ideas register tool. Python standard library only.
+
+Run as `python3 ideas <command>` from any directory. Contract: ESSENCE.md Appendix D.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# ---------------------------------------------------------------- configuration
+
+ROOT = Path(os.path.realpath(__file__)).parent          # the register
+SRC = Path(os.environ.get("IDEAS_SRC") or ROOT.parent)  # <src>: the repositories sit here
+REPOS = ["webapp", "site", "ideas"]                     # configured order; `all` is always allowed
+CHECKOUT_OVERRIDES = {}                                 # repo -> path (absolute or ~/...) when not <src>/<repo>
+MAIN_BRANCH_REPOS = ["site", "ideas"]                   # worked directly on main: builds carry branch=main
+SHARED_BRANCHES = ["dev", "main", "master", "prod"]     # long-lived, owned by no item
+BASE_CANDIDATES = ["dev", "main", "master"]
+IDLE_DAYS = 14
+INSTRUCTIONS_FILE = "CLAUDE.md"
+
+STATUSES = ["building", "adopting", "accepted", "studying", "idea", "parked", "done", "dropped"]
+CLOSED = ["done", "dropped"]
+NEEDS_VALUE_EFFORT = ["accepted", "adopting", "building"]
+NO_BRANCH = ["idea", "studying", "accepted", "adopting"]
+VALUES = ["high", "medium", "low"]
+EFFORTS = ["S", "M", "L", "XL"]
+
+FIELD_ORDER = ["title", "status", "priority", "parent", "area", "repo", "value", "effort",
+               "blocked_by", "where", "branch", "worktree", "pr", "commits", "issues",
+               "created", "updated"]
+LIST_FIELDS = {"blocked_by", "where", "branch", "worktree", "commits", "issues"}
+REQUIRED = ["title", "status", "area", "repo", "created", "updated"]
+
+SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+ISSUE_RE = re.compile(r"^[a-z][a-z0-9-]*#\d+$")
+AREA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def today():
+    return datetime.date.fromisoformat(os.environ["IDEAS_TODAY"]) if os.environ.get("IDEAS_TODAY") \
+        else datetime.date.today()
+
+
+def home():
+    return os.path.realpath(os.environ.get("HOME") or os.path.expanduser("~"))
+
+
+def expand(p):
+    """`~/x` against $HOME (which the tests and the harness point elsewhere)."""
+    if p == "~" or p.startswith("~/"):
+        return os.path.join(os.environ.get("HOME") or os.path.expanduser("~"), p[2:])
+    return p
+
+
+def tilde(path):
+    rp, h = os.path.realpath(str(path)), home()
+    if rp == h:
+        return "~"
+    return "~/" + os.path.relpath(rp, h) if rp.startswith(h + os.sep) else rp
+
+
+def to_tilde_form(p):
+    """A shell expands ~ before the tool sees it: an absolute path under $HOME goes back to ~/..."""
+    for h in {os.environ.get("HOME") or "", home()}:
+        if h and p.startswith(h.rstrip("/") + "/"):
+            return "~/" + p[len(h.rstrip("/")) + 1:]
+    return p
+
+
+def real(p):
+    return os.path.realpath(expand(str(p)))
+
+
+# ---------------------------------------------------------------- frontmatter (Appendix A)
+
+class ParseError(Exception):
+    pass
+
+
+SPECIAL_START = set("[]{}#&*!|>'\"%@`,?:-")
+SPECIAL_WORDS = {"yes", "no", "true", "false", "null", "on", "off", "~"}
+
+
+def quote(s):
+    if (s == "" or s[0] in SPECIAL_START or ": " in s or " #" in s or s.endswith(":")
+            or s.lower() in SPECIAL_WORDS or s != s.strip() or "\n" in s):
+        return json.dumps(s, ensure_ascii=False)
+    return s
+
+
+def read_scalar(v):
+    v = v.strip()
+    if v.startswith('"'):
+        try:
+            r = json.loads(v)
+        except ValueError:
+            raise ParseError(f"unreadable quoted value: {v}")
+        if not isinstance(r, str):
+            raise ParseError(f"unreadable quoted value: {v}")
+        return r
+    if v.startswith("'"):
+        if len(v) < 2 or not v.endswith("'"):
+            raise ParseError(f"unreadable quoted value: {v}")
+        return v[1:-1].replace("''", "'")
+    return v
+
+
+def split_inline(s):
+    """Split the inside of an inline list on commas outside quotes."""
+    out, cur, q = [], "", None
+    i = 0
+    while i < len(s):
+        c = s[i]
+        if q:
+            cur += c
+            if c == "\\" and q == '"' and i + 1 < len(s):
+                i += 1
+                cur += s[i]
+            elif c == q:
+                q = None
+        elif c in "\"'":
+            q = c
+            cur += c
+        elif c == ",":
+            out.append(cur)
+            cur = ""
+        else:
+            cur += c
+        i += 1
+    out.append(cur)
+    return [x.strip() for x in out if x.strip() != ""]
+
+
+def parse(text):
+    """-> (fields, body). Lists are lists of str, everything else str."""
+    lines = text.split("\n")
+    if lines[0].rstrip() != "---":
+        raise ParseError("missing opening ---")
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        raise ParseError("missing closing ---")
+    fields, cur = {}, None
+    for ln in lines[1:end]:
+        if not ln.strip():
+            continue
+        m = re.match(r"^\s+-(?:\s+(.*))?$", ln)
+        if m:
+            if cur is None:
+                raise ParseError(f"list entry without a key: {ln.strip()}")
+            if cur in FIELD_ORDER and cur not in LIST_FIELDS:
+                raise ParseError(f"list entry under non-list key '{cur}'")
+            if not isinstance(fields[cur], list):
+                fields[cur] = []
+            fields[cur].append(read_scalar(m.group(1) or ""))
+            continue
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?$", ln)
+        if not m:
+            raise ParseError(f"unreadable line: {ln}")
+        key, val = m.group(1), (m.group(2) or "").strip()
+        if key in fields:
+            raise ParseError(f"duplicate key '{key}'")
+        cur = key
+        if val == "":
+            fields[key] = [] if key in LIST_FIELDS else ""
+        elif val.startswith("["):
+            if key in FIELD_ORDER and key not in LIST_FIELDS:
+                raise ParseError(f"list value for non-list key '{key}'")
+            if not val.endswith("]"):
+                raise ParseError(f"unreadable inline list: {val}")
+            fields[key] = [read_scalar(x) for x in split_inline(val[1:-1])]
+            cur = None
+        elif key in LIST_FIELDS:
+            fields[key] = [read_scalar(val)]
+            cur = None
+        else:
+            fields[key] = read_scalar(val)
+            cur = None
+    body = "\n".join(lines[end + 1:])
+    body = re.sub(r"\A(\s*\n)+", "", body).rstrip()
+    return fields, body
+
+
+def dump(fields, body):
+    keys = [k for k in FIELD_ORDER if k in fields] + sorted(k for k in fields if k not in FIELD_ORDER)
+    out = ["---"]
+    for k in keys:
+        v = fields[k]
+        if isinstance(v, list):
+            if not v:
+                continue
+            out.append(f"{k}:")
+            out.extend(f"  - {quote(x)}" for x in v)
+        elif v != "" and v is not None:
+            out.append(f"{k}: {quote(str(v))}")
+    out.append("---")
+    text = "\n".join(out) + "\n"
+    if body:
+        text += body.strip("\n") + "\n"
+    return text
+
+
+# ---------------------------------------------------------------- items
+
+class Item:
+    def __init__(self, slug, path, folder, fields, body):
+        self.slug, self.path, self.folder, self.fields, self.body = slug, path, folder, fields, body
+
+    def get(self, k):
+        v = self.fields.get(k, "")
+        return "" if isinstance(v, list) else (v or "")
+
+    def lst(self, k):
+        v = self.fields.get(k, [])
+        return list(v) if isinstance(v, list) else ([v] if v else [])
+
+    @property
+    def status(self):
+        return self.get("status")
+
+    @property
+    def repo(self):
+        return self.get("repo")
+
+    def is_open(self):
+        return self.status not in CLOSED
+
+    def is_build(self):
+        return self.status == "building" or (self.status == "parked" and bool(self.lst("branch")))
+
+    def priority(self):
+        try:
+            n = int(self.get("priority"))
+            return n if n > 0 else None
+        except ValueError:
+            return None
+
+    def relpath(self):
+        return f"items/{self.slug}/idea.md" if self.folder else f"items/{self.slug}.md"
+
+    def text(self):
+        return dump(self.fields, self.body)
+
+    def copy(self):
+        return Item(self.slug, self.path, self.folder,
+                    {k: (list(v) if isinstance(v, list) else v) for k, v in self.fields.items()}, self.body)
+
+
+class RegisterError(Exception):
+    pass
+
+
+class Register:
+    def __init__(self, root=None):
+        self.root = Path(root or ROOT)
+        self.items_dir = self.root / "items"
+
+    # -- loading
+    def load(self):
+        """-> (items dict, errors list). Refuses (RegisterError) when a slug exists in both forms."""
+        items, errors = {}, []
+        if not self.items_dir.is_dir():
+            return items, errors
+        found = {}
+        for p in sorted(self.items_dir.iterdir()):
+            if p.is_file() and p.suffix == ".md":
+                slug, path, folder = p.stem, p, False
+            elif p.is_dir() and not p.name.startswith("."):
+                slug, path, folder = p.name, p / "idea.md", True
+                if not path.exists():
+                    errors.append(f"{slug}: folder without idea.md")
+                    continue
+            else:
+                continue
+            if slug in found:
+                raise RegisterError(f"{slug}: exists both as items/{slug}.md and items/{slug}/idea.md")
+            found[slug] = (path, folder)
+        for slug, (path, folder) in found.items():
+            try:
+                fields, body = parse(path.read_text(encoding="utf-8"))
+            except ParseError as e:
+                errors.append(f"{slug}: {e}")
+                continue
+            items[slug] = Item(slug, path, folder, fields, body)
+        return items, errors
+
+    def save(self, item):
+        item.path.parent.mkdir(parents=True, exist_ok=True)
+        item.path.write_text(item.text(), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- validation (Appendix B)
+
+def validate(it, items):
+    """Problems of one item against the whole set (Appendix B, rules 1 to 18, plus area as a word)."""
+    p, f, g = [], it.fields, it.get
+    st = g("status")
+    if not SLUG_RE.match(it.slug):
+        p.append("slug is not kebab-case")
+    for k in sorted(f):
+        if k not in FIELD_ORDER:
+            p.append(f"unknown field '{k}'")
+    for k in REQUIRED:
+        if not g(k):
+            p.append(f"missing required field '{k}'")
+    if st and st not in STATUSES:
+        p.append(f"status '{st}' is not one of {', '.join(STATUSES)}")
+    if g("value") and g("value") not in VALUES:
+        p.append(f"value '{g('value')}' is not one of {', '.join(VALUES)}")
+    if g("effort") and g("effort") not in EFFORTS:
+        p.append(f"effort '{g('effort')}' is not one of {', '.join(EFFORTS)}")
+    if g("repo") and g("repo") not in REPOS + ["all"]:
+        p.append(f"repo '{g('repo')}' is not one of {', '.join(REPOS + ['all'])}")
+    if g("area") and not AREA_RE.match(g("area")):
+        p.append(f"area '{g('area')}' is not a plain word")
+    if st in NEEDS_VALUE_EFFORT and not (g("value") and g("effort")):
+        p.append(f"{st} needs both value and effort")
+    branches, worktrees = it.lst("branch"), it.lst("worktree")
+    if st == "building" and not branches:
+        p.append("building needs a branch")
+    for b in branches:
+        if not BRANCH_RE.match(b) or b.startswith("/") or ".." in b:
+            p.append(f"branch '{b}' is not a bare branch name (a worktree path goes in worktree)")
+    for w in worktrees:
+        if not w.startswith("~/"):
+            p.append(f"worktree '{w}' must start with ~/")
+    if worktrees and not branches:
+        p.append("a worktree needs a branch")
+    if st in NO_BRANCH and (branches or worktrees):
+        p.append(f"{st} holds no branch or worktree (a build is building, parked when paused, "
+                 "experiments included; otherwise clear them)")
+    if st in CLOSED and worktrees:
+        p.append(f"{st} holds no worktree (remove the worktree and clear the field)")
+    if st == "adopting" and not re.search(r"^## Adoption\s*$", it.body, re.M):
+        p.append("adopting needs a '## Adoption' section")
+    if st == "dropped" and not re.search(r"^## Why dropped\s*$", it.body, re.M):
+        p.append("dropped needs a '## Why dropped' section")
+    if g("priority"):
+        if not re.fullmatch(r"[1-9][0-9]*", g("priority")):
+            p.append(f"priority '{g('priority')}' is not a positive integer")
+        elif st in CLOSED:
+            p.append(f"{st} holds no priority (clear it with priority=)")
+    par = g("parent")
+    if par:
+        if par == it.slug:
+            p.append("parent is the item itself")
+        elif par not in items:
+            p.append(f"parent '{par}' is not an item")
+        elif items[par].get("parent") == it.slug:
+            p.append(f"parent '{par}' names this item as its own parent")
+    for b in it.lst("blocked_by"):
+        if b not in items:
+            p.append(f"blocked_by '{b}' is not an item")
+    for i in it.lst("issues"):
+        if not ISSUE_RE.match(i):
+            p.append(f"issue '{i}' is not <repo>#<number>")
+    if not it.body.strip():
+        p.append("body is empty")
+    return p
+
+
+def check_all(items, errors):
+    problems = list(errors)
+    for slug in sorted(items):
+        problems += [f"{slug}: {x}" for x in validate(items[slug], items)]
+    return problems
+
+
+# ---------------------------------------------------------------- sort, set operators, where paths
+
+def sort_key(it):
+    pr = it.priority() if it.is_open() else None
+    st = STATUSES.index(it.status) if it.status in STATUSES else len(STATUSES)
+    vi = VALUES.index(it.get("value")) if it.get("value") in VALUES else len(VALUES)
+    return (0 if pr is not None else 1, pr or 0, st, vi, it.get("area"), it.slug)
+
+
+class SetError(Exception):
+    pass
+
+
+def apply_changes(fields, tokens):
+    """Apply key=value, list+=value, list-=value to a copy of fields (a dict)."""
+    f = {k: (list(v) if isinstance(v, list) else v) for k, v in fields.items()}
+    for t in tokens:
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)(\+=|-=|=)(.*)$", t, re.S)
+        if not m:
+            raise SetError(f"'{t}' is not key=value, key+=value or key-=value")
+        k, op, v = m.groups()
+        if k not in FIELD_ORDER:
+            raise SetError(f"unknown field '{k}'")
+        if k == "worktree":
+            v = to_tilde_form(v)
+        is_list = k in LIST_FIELDS
+        if op in ("+=", "-=") and not is_list:
+            raise SetError(f"{k} is not a list field, use {k}=value")
+        if op == "=":
+            f[k] = ([v] if v else []) if is_list else v
+        elif op == "+=":
+            if v == "":
+                raise SetError(f"{k}+= needs a value")
+            cur = f.get(k, [])
+            if v not in cur:
+                cur.append(v)
+            f[k] = cur
+        else:
+            cur = f.get(k, [])
+            if v not in cur:
+                raise SetError(f"{k} does not hold '{v}'")
+            cur.remove(v)
+            f[k] = cur
+    return f
+
+
+def where_path(entry):
+    """The path part of a where entry, or None when it is not checkable on disk."""
+    if " @ " in entry or "://" in entry or "*" in entry:
+        return None
+    path = re.split(r" §| \(", entry, 1)[0].strip()
+    return path or None
+
+
+def where_resolve(entry, item, reg_root=None, checkout=None):
+    """-> absolute Path of a where entry, or None when it is skipped as uncheckable."""
+    reg_root = Path(reg_root or ROOT)
+    path = where_path(entry)
+    if path is None:
+        return None
+    if path == "~" or path.startswith("~/"):
+        return Path(expand(path))
+    if path.startswith("items/"):
+        return reg_root / path
+    first = path.split("/", 1)[0]
+    rest = path.split("/", 1)[1] if "/" in path else ""
+    co = checkout or checkout_path
+    if first in REPOS:
+        return co(first) / rest
+    if item.repo and item.repo != "all" and item.repo in REPOS:
+        return co(item.repo) / path
+    return None
+
+
+# ---------------------------------------------------------------- version control (Appendix C queries)
+
+def git_env():
+    return dict(os.environ, LC_ALL="C", GIT_TERMINAL_PROMPT="0")
+
+
+def git(cwd, *args, strip=True):
+    """Output of a git query, or "" when it fails: the world never makes the tool fail."""
+    try:
+        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+                           timeout=60, env=git_env())
+    except Exception:
+        return ""
+    if r.returncode != 0:
+        return ""
+    return r.stdout.strip() if strip else r.stdout
+
+
+def checkout_path(repo):
+    if repo in CHECKOUT_OVERRIDES:
+        return Path(expand(CHECKOUT_OVERRIDES[repo]))
+    return SRC / repo
+
+
+def count(cwd, *args):
+    out = git(cwd, *args)
+    return int(out) if out.isdigit() else 0
+
+
+class RepoState:
+    """One covered repository as it is on disk."""
+
+    def __init__(self, name):
+        self.name = name
+        self.path = checkout_path(name)
+        self.base = self.base_ref = None
+        self.branches = {}     # name -> dict(last, ahead, behind, unpushed, upstream)
+        self.worktrees = []    # dict(path, branch|None, uncommitted)
+        self.main = {}         # dict(branch, uncommitted, unpushed)
+        self.ok = False
+        self._read()
+
+    def _read(self):
+        p = self.path
+        if not p.exists() or not git(p, "rev-parse", "--git-dir"):
+            return
+        self.ok = True
+        self.base, self.base_ref = self._find_base()
+        rows = git(p, "for-each-ref", "--format=%(refname:short)\t%(upstream:short)", "refs/heads")
+        for row in rows.splitlines():
+            name, _, upstream = row.partition("\t")
+            ref = "refs/heads/" + name
+            d = {"last": git(p, "log", "-1", "--format=%cs", ref), "upstream": upstream,
+                 "ahead": 0, "behind": 0, "unpushed": 0}
+            if self.base_ref:
+                d["ahead"] = count(p, "rev-list", "--count", f"{self.base_ref}..{ref}")
+                d["behind"] = count(p, "rev-list", "--count", f"{ref}..{self.base_ref}")
+            if upstream:
+                d["unpushed"] = count(p, "rev-list", "--count", f"{name}@{{upstream}}..{ref}")
+            d["fresh"] = self._fresh(ref, d)
+            self.branches[name] = d
+        blocks = git(p, "worktree", "list", "--porcelain").split("\n\n")
+        for blk in blocks[1:]:                      # the first entry is the main checkout
+            w = {"path": None, "branch": None, "uncommitted": 0}
+            for ln in blk.splitlines():
+                if ln.startswith("worktree "):
+                    w["path"] = os.path.realpath(ln[9:])
+                elif ln.startswith("branch refs/heads/"):
+                    w["branch"] = ln[len("branch refs/heads/"):]
+            if w["path"]:
+                if os.path.isdir(w["path"]):
+                    w["uncommitted"] = self.uncommitted(w["path"])
+                self.worktrees.append(w)
+        self.main = {"branch": git(p, "symbolic-ref", "--short", "-q", "HEAD") or "",
+                     "uncommitted": self.uncommitted(p),
+                     "unpushed": count(p, "rev-list", "--count", "@{upstream}..HEAD")}
+
+    def _fresh(self, ref, d):
+        """A branch made but never committed to: at the base tip, and its reflog holds only its creation.
+        It has nothing to be 'merged', so the merged note must not fire for it."""
+        if d["ahead"] or d["behind"]:
+            return False
+        log = git(self.path, "reflog", "show", "--format=%gs", ref).splitlines()
+        return bool(log) and all(x.startswith("branch: Created") for x in log)
+
+    @staticmethod
+    def uncommitted(path):
+        out = git(path, "status", "--porcelain", "--untracked-files=all", strip=False)
+        return len([x for x in out.splitlines() if x.strip()])
+
+    def _verify(self, ref):
+        return bool(git(self.path, "rev-parse", "--verify", "-q", ref + "^{commit}"))
+
+    def _find_base(self):
+        head = git(self.path, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+        cands = []
+        if head:
+            cands.append(head.split("/", 1)[1] if head.startswith("origin/") else head)
+        cands += BASE_CANDIDATES
+        for c in cands:
+            if self._verify("refs/heads/" + c):
+                return c, "refs/heads/" + c
+            if head and c == cands[0] and self._verify("refs/remotes/origin/" + c):
+                return c, "refs/remotes/origin/" + c
+        return None, None
+
+
+def drift(items, states, today_=None):
+    """-> (branch_infos, notes). branch_infos: list of dict per (repo, branch) a build carries."""
+    today_ = today_ or today()
+    builds = sorted((i for i in items.values() if i.is_build()), key=sort_key)
+    notes, infos, seen = [], [], {}
+
+    def repos_of(it):
+        return [r for r in (REPOS if it.repo == "all" else [it.repo]) if r in states and states[r].ok]
+
+    for it in builds:
+        wts = it.lst("worktree")
+        for b in it.lst("branch"):
+            rs = repos_of(it)
+            holders = [r for r in rs if b in states[r].branches]
+            if rs and not holders:
+                notes.append(f"{it.slug}: branch {b} does not exist in "
+                             + ", ".join(tilde(states[r].path) for r in rs))
+                continue
+            for r in holders:
+                s = states[r]
+                info = s.branches[b]
+                key = (r, b)
+                if key not in seen:
+                    seen[key] = {"repo": r, "branch": b, "items": [], "state": s}
+                    infos.append(seen[key])
+                seen[key]["items"].append(it)
+                if it.status == "building":
+                    if b != s.base and info["ahead"] == 0 and not info["fresh"]:
+                        notes.append(f"{it.slug}: branch {b} is merged into {s.base} with nothing ahead: "
+                                     "done, or does the build go on elsewhere?")
+                    if info["last"]:
+                        try:
+                            last = datetime.date.fromisoformat(info["last"])
+                            if (today_ - last).days > IDLE_DAYS:
+                                notes.append(f"{it.slug}: branch {b} idle since {info['last']}")
+                        except ValueError:
+                            pass
+                named = {real(w) for w in wts}
+                for w in s.worktrees:
+                    if w["branch"] == b and w["path"] not in named:
+                        notes.append(f"{it.slug}: worktree {tilde(w['path'])} holds branch {b}: "
+                                     f"worktree+={tilde(w['path'])}")
+        for w in wts:
+            if not os.path.exists(expand(w)):
+                notes.append(f"{it.slug}: worktree {w} does not exist")
+
+    for r in REPOS:
+        s = states.get(r)
+        if not s or not s.ok:
+            continue
+        mine = [i for i in builds if r in repos_of(i)]
+        claimed_b = {b for i in mine for b in i.lst("branch")}
+        claimed_w = {real(w) for i in mine for w in i.lst("worktree")}
+        for b in sorted(s.branches):
+            if b in SHARED_BRANCHES or b == s.base or b in claimed_b:
+                continue
+            d = s.branches[b]
+            others = [i for i in sorted(items.values(), key=sort_key)
+                      if b in i.lst("branch") and (i.repo == r or i.repo == "all")]
+            tail = "".join(f"; {i.slug} is {i.status}" for i in others)
+            notes.append(f"{r}: branch {b} (last {d['last']}, {d['ahead']} ahead of {s.base}) "
+                         f"is claimed by no open item{tail}")
+        for w in s.worktrees:
+            if w["path"] in claimed_w or (w["branch"] and w["branch"] in claimed_b):
+                continue
+            notes.append(f"{r}: worktree {tilde(w['path'])} [{w['branch'] or 'detached HEAD'}, "
+                         f"{w['uncommitted']} uncommitted] is claimed by no open item")
+        m = s.main
+        parts = []
+        if m["uncommitted"]:
+            parts.append(f"{m['uncommitted']} uncommitted files")
+        if m["unpushed"]:
+            parts.append(f"{m['unpushed']} unpushed commits")
+        if parts:
+            notes.append(f"{r}: the main checkout {tilde(s.path)} on {m['branch'] or 'detached HEAD'} "
+                         f"holds {' and '.join(parts)}")
+    return infos, notes
+
+
+def read_states():
+    return {r: RepoState(r) for r in REPOS}
+
+
+def format_active(infos, items):
+    out = []
+    by_repo = {}
+    for inf in infos:
+        by_repo.setdefault(inf["repo"], []).append(inf)
+    for r in REPOS:
+        for inf in by_repo.get(r, []):
+            s, b = inf["state"], inf["branch"]
+            d = s.branches[b]
+            out.append(f"{r} / {b}")
+            line = f"  last commit {d['last']}"
+            if b != s.base:
+                line += f" · {d['ahead']} ahead, {d['behind']} behind {s.base}"
+            else:
+                line += f" · base branch of {r}"
+            if d["upstream"]:
+                line += f" · {d['unpushed']} unpushed to {d['upstream']}"
+            else:
+                line += " · no upstream"
+            out.append(line)
+            holders = []
+            if s.main.get("branch") == b:
+                holders.append((s.path, s.main["uncommitted"]))
+            holders += [(w["path"], w["uncommitted"]) for w in s.worktrees if w["branch"] == b]
+            out.append("  checkouts: " + (", ".join(f"{tilde(p)} ({n} uncommitted)" for p, n in holders)
+                                         if holders else "none"))
+            prs = sorted({i.get("pr") for i in inf["items"] if i.get("pr")})
+            if prs:
+                out.append("  PR: " + ", ".join(f"#{p}" if p.isdigit() else p for p in prs))
+            out.append("  items: " + ", ".join(f"{i.slug} ({i.status})" for i in inf["items"]))
+    return out
+
+
+# ---------------------------------------------------------------- generated pages (Appendix E)
+
+GEN = "Generated by `ideas index` from `items/`; never edit it."
+
+
+def esc(s):
+    return s.replace("|", "\\|")
+
+
+def link(it, up):
+    return f"[{esc(it.get('title'))}]({up}{it.relpath()})"
+
+
+def cell(it, up):
+    p = it.priority() if it.is_open() else None
+    return (f"P{p} " if p else "") + link(it, up)
+
+
+def table(header, rows):
+    out = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
+    out += ["| " + " | ".join(r) + " |" for r in rows]
+    return out
+
+
+def vv(it, k):
+    return it.get(k) or "-"
+
+
+def pr_cell(it):
+    p = it.get("pr")
+    if not p:
+        return ""
+    return f"#{p}" if p.isdigit() else p
+
+
+def code_list(vals):
+    return ", ".join(f"`{v}`" for v in vals)
+
+
+def pages(items):
+    """-> {relative path: content} for every generated page."""
+    its = sorted(items.values(), key=sort_key)
+    by_status = {s: [i for i in its if i.status == s] for s in STATUSES}
+    areas = sorted({i.get("area") for i in its if i.get("area")})
+    n_open = lambda a: len([i for i in its if i.get("area") == a and i.is_open()])
+    out = {}
+
+    # ACTIVE.md
+    building = by_status["building"]
+    parked_b = [i for i in by_status["parked"] if i.lst("branch")]
+    nbranches = len({(i.repo, b) for i in building for b in i.lst("branch")})
+    a = ["# Active ideas", "",
+         GEN + " Back to the [README](README.md).", "",
+         "An idea is active while code exists for it: a branch, a worktree, commits, uncommitted files "
+         "or an open PR. The rest of the register is research, studies and plans. `ideas active` "
+         "shows each branch below as it is on disk, with the drift notes.", "",
+         f"{len(building)} building on {nbranches} branches · {len(parked_b)} parked with a branch", ""]
+
+    def group(rows):
+        order, groups = [], {}
+        for i in rows:
+            k = tuple(i.lst("branch"))
+            if k not in groups:
+                groups[k] = []
+                order.append(k)
+            groups[k].append(i)
+        return [i for k in order for i in groups[k]]
+
+    for r in REPOS + ["all"]:
+        rows = group([i for i in building if i.repo == r])
+        if not rows:
+            continue
+        a += [f"## {r}", ""]
+        a += table(["item", "branch", "worktree", "PR", "area", "value"],
+                   [[cell(i, ""), code_list(i.lst("branch")), code_list(i.lst("worktree")), pr_cell(i),
+                     i.get("area"), vv(i, "value")] for i in rows])
+        a.append("")
+    if parked_b:
+        a += ["## Parked with a branch", ""]
+        a += table(["item", "repo", "branch", "worktree", "PR", "area", "value"],
+                   [[cell(i, ""), i.repo, code_list(i.lst("branch")), code_list(i.lst("worktree")),
+                     pr_cell(i), i.get("area"), vv(i, "value")] for i in group(parked_b)])
+        a.append("")
+    out["ACTIVE.md"] = "\n".join(a).rstrip() + "\n"
+
+    # README.md
+    def pagepath(s):
+        return "ACTIVE.md" if s == "building" else f"index/{s}.md"
+    counts = " · ".join((f"[{len(by_status[s])} {s}]({pagepath(s)})" if by_status[s] else f"0 {s}")
+                        for s in STATUSES)
+    r = ["# Ideas register", "",
+         f"{GEN} How the register works: [{INSTRUCTIONS_FILE}]({INSTRUCTIONS_FILE}). "
+         "What is being built now: [ACTIVE.md](ACTIVE.md).", "", counts, ""]
+    ranked = sorted((i for i in its if i.is_open() and i.priority()), key=sort_key)
+    if ranked:
+        r += ["## Priority", ""]
+        r += table(["#", "item", "status", "area", "repo", "value", "effort"],
+                   [[str(i.priority()), link(i, ""), i.status, i.get("area"), i.repo, vv(i, "value"),
+                     vv(i, "effort")] for i in ranked])
+        r.append("")
+    r += ["## Active", ""]
+    if building:
+        r += table(["item", "repo", "branch"],
+                   [[cell(i, ""), i.repo, code_list(i.lst("branch"))] for i in building])
+    else:
+        r.append("Nothing is being built.")
+    r.append("")
+    if by_status["adopting"]:
+        r += ["## Adopting", ""]
+        r += table(["item", "area", "repo", "value", "effort"],
+                   [[cell(i, ""), i.get("area"), i.repo, vv(i, "value"), vv(i, "effort")]
+                    for i in by_status["adopting"]])
+        r.append("")
+    parents = [i for i in its if any(c.get("parent") == i.slug for c in its)]
+    r += ["## Lists", "",
+          "- By status: " + " · ".join(f"[{s}]({pagepath(s)}) {len(by_status[s])}" for s in STATUSES),
+          "- By area, with the open items of each: "
+          + (" · ".join(f"[{x}](index/areas/{x}.md) {n_open(x)}" for x in areas) or "none"),
+          f"- [Directions](index/directions.md): {len(parents)} items with the alternatives studied under them"]
+    out["README.md"] = "\n".join(r).rstrip() + "\n"
+
+    # index/<status>.md
+    for s in STATUSES:
+        if s == "building":
+            continue
+        p = [f"# Ideas: {s}", "", GEN + " Back to the [README](../README.md).", "",
+             f"{len(by_status[s])} items", ""]
+        for ar in sorted({i.get("area") for i in by_status[s]}):
+            p += [f"## {ar}", ""]
+            p += table(["item", "repo", "value", "effort"],
+                       [[cell(i, "../"), i.repo, vv(i, "value"), vv(i, "effort")]
+                        for i in by_status[s] if i.get("area") == ar])
+            p.append("")
+        out[f"index/{s}.md"] = "\n".join(p).rstrip() + "\n"
+
+    # index/areas/<area>.md
+    for ar in areas:
+        mine = [i for i in its if i.get("area") == ar]
+        closed = len([i for i in mine if not i.is_open()])
+        p = [f"# Area: {ar}", "", GEN + " Back to the [README](../../README.md).", "",
+             f"{len(mine) - closed} open · {closed} closed", ""]
+        for s in STATUSES:
+            rows = [i for i in mine if i.status == s]
+            if not rows:
+                continue
+            p += [f"## {s.capitalize()}", ""]
+            p += table(["item", "repo", "value", "effort"],
+                       [[cell(i, "../../"), i.repo, vv(i, "value"), vv(i, "effort")] for i in rows])
+            p.append("")
+        out[f"index/areas/{ar}.md"] = "\n".join(p).rstrip() + "\n"
+
+    # index/directions.md
+    kids = {}
+    for i in its:
+        if i.get("parent") in items:
+            kids.setdefault(i.get("parent"), []).append(i)
+    d = ["# Directions", "", GEN + " Back to the [README](../README.md).", ""]
+
+    def walk(i, depth, seen):
+        d.append("  " * depth + f"- {link(i, '../')} ({i.status})")
+        for c in kids.get(i.slug, []):
+            if c.slug not in seen:
+                walk(c, depth + 1, seen | {c.slug})
+
+    roots = [i for i in its if i.slug in kids and i.get("parent") not in items]
+    for i in roots:
+        walk(i, 0, {i.slug})
+    if not roots:
+        d.append("No item has alternatives studied under it.")
+    out["index/directions.md"] = "\n".join(d).rstrip() + "\n"
+    return out
+
+
+def write_pages(reg, items):
+    """Write the pages, delete index pages no longer generated. -> (written, deleted)."""
+    gen = pages(items)
+    written, deleted = [], []
+    for rel, content in gen.items():
+        p = reg.root / rel
+        if not p.exists() or p.read_text(encoding="utf-8") != content:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+            written.append(rel)
+    idx = reg.root / "index"
+    if idx.is_dir():
+        for p in sorted(idx.rglob("*.md")):
+            rel = str(p.relative_to(reg.root))
+            if rel not in gen:
+                p.unlink()
+                deleted.append(rel)
+        for d in sorted((x for x in idx.rglob("*") if x.is_dir()), reverse=True):
+            if not any(d.iterdir()):
+                d.rmdir()
+    return written, deleted
+
+
+# ---------------------------------------------------------------- commands
+
+def ls_line(i):
+    p = i.priority() if i.is_open() else None
+    return (f"{i.slug:<44} {i.status:<8} {i.get('area'):<13} {i.repo:<17} "
+            f"{(i.get('value') or '-')[:1]}{(i.get('effort') or '-'):<2} "
+            f"{'P%d ' % p if p else ''}{i.get('title')}")
+
+
+def folder_files(reg, i):
+    if not i.folder:
+        return []
+    base = i.path.parent
+    return sorted(str(p.relative_to(base)) for p in base.rglob("*") if p.is_file())
+
+
+def long_lines(reg, i):
+    out = [ls_line(i)]
+    for k in ("parent", "where", "branch", "worktree", "pr", "blocked_by"):
+        v = i.lst(k) if k in LIST_FIELDS else ([i.get(k)] if i.get(k) else [])
+        if v:
+            out.append(f"    {k}: " + ", ".join(v))
+    ff = folder_files(reg, i)
+    if ff:
+        out.append("    folder: " + ", ".join(ff))
+    return out
+
+
+def cmd_ls(reg, a):
+    items, errs = reg.load()
+    rows = list(items.values())
+    if a.parent:
+        rows = [i for i in rows if i.slug == a.parent or i.get("parent") == a.parent]
+    elif a.status:
+        want = [s.strip() for s in a.status.split(",")]
+        rows = [i for i in rows if i.status in want]
+    elif not a.all:
+        rows = [i for i in rows if i.is_open()]
+    if a.area:
+        rows = [i for i in rows if i.get("area") == a.area]
+    if a.repo:
+        rows = [i for i in rows if i.repo == a.repo]
+    if a.query:
+        try:
+            rx = re.compile(a.query, re.I)
+        except re.error as e:
+            print(f"bad regex: {e}")
+            return 2
+        rows = [i for i in rows if rx.search(i.slug) or rx.search(i.get("title")) or rx.search(i.body)]
+    for i in sorted(rows, key=sort_key):
+        print("\n".join(long_lines(reg, i) if a.long else [ls_line(i)]))
+    return 0
+
+
+def cmd_show(reg, a):
+    items, _ = reg.load()
+    rc = 0
+    for n, s in enumerate(a.slugs):
+        if s not in items:
+            print(f"{s}: no such item", file=sys.stderr)
+            rc = 1
+            continue
+        if n:
+            print()
+        i = items[s]
+        sys.stdout.write(i.path.read_text(encoding="utf-8"))
+        ff = folder_files(reg, i)
+        if i.folder:
+            print("\nFolder:")
+            for f in ff:
+                print(f"  items/{s}/{f}")
+    return rc
+
+
+def cmd_areas(reg, a):
+    items, _ = reg.load()
+    tally = {}
+    for i in items.values():
+        t = tally.setdefault((i.repo, i.get("area")), [0, 0])
+        t[0 if i.is_open() else 1] += 1
+    order = REPOS + ["all"]
+    print(f"{'repo':<17} {'area':<13} {'open':>4} {'closed':>6}")
+    for (r, ar), (o, c) in sorted(tally.items(), key=lambda kv: (order.index(kv[0][0]) if kv[0][0] in order
+                                                                  else 99, kv[0][0], kv[0][1])):
+        print(f"{r:<17} {ar:<13} {o:>4} {c:>6}")
+    return 0
+
+
+def read_body(a):
+    if getattr(a, "body_file", None):
+        return Path(a.body_file).read_text(encoding="utf-8").strip("\n")
+    if getattr(a, "body", None) is not None:
+        return a.body.strip("\n")
+    return None
+
+
+def fail(slug, problems):
+    print(f"{slug}: " + "; ".join(problems))
+    return 1
+
+
+def cmd_new(reg, a):
+    items, errs = reg.load()
+    if not SLUG_RE.match(a.slug):
+        return fail(a.slug, ["slug is not kebab-case"])
+    if a.slug in items or (reg.items_dir / f"{a.slug}.md").exists() or (reg.items_dir / a.slug).exists():
+        return fail(a.slug, ["item exists"])
+    body = read_body(a)
+    f = {"title": a.title, "status": a.status or "idea", "area": a.area, "repo": a.repo,
+         "created": str(today()), "updated": str(today())}
+    for k, v in (("parent", a.parent), ("value", a.value), ("effort", a.effort), ("priority", a.priority)):
+        if v:
+            f[k] = str(v)
+    for k, v in (("where", a.where), ("branch", a.branch), ("worktree", a.worktree)):
+        if v:
+            f[k] = [to_tilde_form(x) for x in v] if k == "worktree" else list(v)
+    it = Item(a.slug, reg.items_dir / f"{a.slug}.md", False, f, body or "")
+    items[a.slug] = it
+    probs = validate(it, items)
+    if probs:
+        return fail(a.slug, probs)
+    reg.save(it)
+    print("\n".join(long_lines(reg, it)))
+    return 0
+
+
+def cmd_set(reg, a):
+    items, errs = reg.load()
+    if a.slug not in items:
+        return fail(a.slug, ["no such item"])
+    it = items[a.slug].copy()
+    try:
+        it.fields = apply_changes(it.fields, a.changes)
+    except SetError as e:
+        return fail(a.slug, [str(e)])
+    body = read_body(a)
+    if body is not None:
+        it.body = body
+    it.fields["updated"] = str(today())
+    items[a.slug] = it
+    probs = validate(it, items)
+    if probs:
+        return fail(a.slug, probs)
+    reg.save(it)
+    print("\n".join(long_lines(reg, it)))
+    return 0
+
+
+def cmd_grow(reg, a):
+    items, _ = reg.load()
+    rc = 0
+    for s in a.slugs:
+        if s not in items:
+            print(f"{s}: no such item")
+            rc = 1
+            continue
+        it = items[s]
+        if it.folder:
+            print(f"{s}: already a folder")
+            continue
+        d = reg.items_dir / s
+        d.mkdir()
+        dest = d / "idea.md"
+        if git(reg.root, "ls-files", "--error-unmatch", str(it.path)):
+            git(reg.root, "mv", str(it.path), str(dest))
+        if not dest.exists():
+            os.rename(it.path, dest)
+        print(f"{s}: items/{s}/idea.md")
+    return rc
+
+
+def cmd_fmt(reg, a=None):
+    items, errs = reg.load()
+    n = 0
+    for it in items.values():
+        text = it.text()
+        if it.path.read_text(encoding="utf-8") != text:
+            it.path.write_text(text, encoding="utf-8")
+            n += 1
+    print(f"fmt: {n} files rewritten")
+    return 0
+
+
+def cmd_check(reg, a=None, quiet=False):
+    items, errs = reg.load()
+    probs = check_all(items, errs)
+    for p in probs:
+        print(p)
+    print(f"{len(items)} items, {len(probs)} problems")
+    return 1 if probs else 0
+
+
+def cmd_index(reg, a=None):
+    items, _ = reg.load()
+    written, deleted = write_pages(reg, items)
+    for w in written:
+        print(f"wrote {w}")
+    for d in deleted:
+        print(f"deleted {d}")
+    print(f"{len(items)} items, {len(written)} pages written, {len(deleted)} deleted")
+    return 0
+
+
+def cmd_active(reg, a=None):
+    items, _ = reg.load()
+    infos, notes = drift(items, read_states())
+    lines = format_active(infos, items)
+    print("\n".join(lines) if lines else "No builds.")
+    print()
+    print("\n".join(notes))
+    print(f"{len(notes)} notes")
+    return 0
+
+
+def cmd_review(reg, a=None):
+    items, _ = reg.load()
+    infos, notes = drift(items, read_states())
+    notes = list(notes)
+    for it in sorted((i for i in items.values() if i.is_open()), key=sort_key):
+        for w in it.lst("where"):
+            path = where_resolve(w, it, reg.root)
+            if path is not None and not path.exists():
+                notes.append(f"{it.slug}: where '{w}' does not exist")
+        if it.folder and (it.path.parent / "plan.md").exists() and not it.is_build():
+            notes.append(f"{it.slug}: plan.md present while {it.status}")
+    print("\n".join(notes))
+    print(f"{len(notes)} notes")
+    return 0
+
+
+def cmd_commit(reg, a):
+    cmd_fmt(reg)
+    items, errs = reg.load()
+    probs = check_all(items, errs)
+    if probs:
+        print("\n".join(probs))
+        print(f"{len(items)} items, {len(probs)} problems: aborting, nothing committed")
+        return 1
+    write_pages(reg, items)
+    git(reg.root, "add", "-A")
+    pending = git(reg.root, "status", "--short", strip=False)
+    if not pending.strip():
+        print("nothing to commit")
+        return 0
+    print("committing:")
+    print(pending.rstrip())
+    r = subprocess.run(["git", "-C", str(reg.root), "commit", "-q", "-m", a.message],
+                       capture_output=True, text=True, env=git_env())
+    if r.returncode != 0:
+        print(r.stdout + r.stderr)
+        return 1
+    print(git(reg.root, "log", "-1", "--format=committed %h %s"))
+    return 0
+
+
+# ---------------------------------------------------------------- command line
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="ideas", description="the ideas register")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("ls")
+    p.add_argument("-s", "--status")
+    p.add_argument("-a", "--area")
+    p.add_argument("-r", "--repo")
+    p.add_argument("-p", "--parent")
+    p.add_argument("-q", "--query")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("-l", "--long", action="store_true")
+    sub.add_parser("areas")
+    p = sub.add_parser("show")
+    p.add_argument("slugs", nargs="+")
+    p = sub.add_parser("new")
+    p.add_argument("slug")
+    p.add_argument("--title", required=True)
+    p.add_argument("--area", required=True)
+    p.add_argument("--repo", required=True)
+    p.add_argument("--status")
+    p.add_argument("--parent")
+    p.add_argument("--value")
+    p.add_argument("--effort")
+    p.add_argument("--priority")
+    p.add_argument("--where", action="append")
+    p.add_argument("--branch", action="append")
+    p.add_argument("--worktree", action="append")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--body")
+    g.add_argument("--body-file")
+    p = sub.add_parser("set")
+    p.add_argument("slug")
+    p.add_argument("changes", nargs="*")
+    p.add_argument("--body-file")
+    p = sub.add_parser("grow")
+    p.add_argument("slugs", nargs="+")
+    for c in ("fmt", "check", "index", "active", "review"):
+        sub.add_parser(c)
+    p = sub.add_parser("commit")
+    p.add_argument("-m", "--message", required=True)
+    return ap
+
+
+COMMANDS = {"ls": cmd_ls, "areas": cmd_areas, "show": cmd_show, "new": cmd_new, "set": cmd_set,
+            "grow": cmd_grow, "fmt": cmd_fmt, "check": cmd_check, "index": cmd_index,
+            "active": cmd_active, "review": cmd_review, "commit": cmd_commit}
+
+
+def main(argv=None, root=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    body_file = None
+    if argv and argv[0] == "set":       # argparse cannot interleave a variadic positional with options
+        rest = []
+        it = iter(argv)
+        for x in it:
+            if x == "--body-file":
+                body_file = next(it, None)
+            elif x.startswith("--body-file="):
+                body_file = x.split("=", 1)[1]
+            else:
+                rest.append(x)
+        argv = rest
+    a = build_parser().parse_args(argv)
+    if body_file:
+        a.body_file = body_file
+    reg = Register(root)
+    try:
+        return COMMANDS[a.cmd](reg, a) or 0
+    except RegisterError as e:
+        print(f"error: {e}")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
