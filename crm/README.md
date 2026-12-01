@@ -26,6 +26,9 @@ It ends with `ACCEPTED` when the build honours the command contract against the 
 records in [`context/fixtures/`](context/fixtures/). The web UI, the briefing and the agent panel
 are the next phases (§16 of the essence); they are proved by a week of real use, not by a test.
 
+[`examples/python-cli/`](examples/python-cli/) is what an agent built from the essence and the
+context alone, with every choice it made in its `DECISIONS.md`; look at it after your own build.
+
 To build it for your own sales instead, hand the agent the essence alone in your own repository:
 it starts by reading where your leads live today and asks before choosing fields, stages or where
 the UI runs (§17).
