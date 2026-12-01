@@ -314,25 +314,42 @@ def mark_sent_moves_the_draft_into_a_quoted_note(r: Repo):
 
 @check
 def invitations_wait_on_their_own_list_until_accepted(r: Repo):
+    r.run("sent", "northgate-school", "Connection note")
+    s = r.show("northgate-school")
+    pat = next(p for p in s["people"] if p["name"] == "Pat Lindgren")
+    eq(pat.get("requested"), "2026-03-14", "the greeted person's requested date")
+    eq(s["fields"].get("next_action"), "Send the first message once Pat accepts", "the next step")
+    assert "next_date" not in s["fields"], "an invitation's next step has no date"
+    due = r.json("due", "--json")
+    assert any(q["slug"] == "northgate-school" and q["name"] == "Pat Lindgren" for q in due["requests"]), \
+        "the invitation is on the requests list"
+    assert all(c["slug"] != "northgate-school" for c in due["no_action"]), \
+        "a deal waiting on an invitation is not under no next date"
+    r.run("accepted", "northgate-school", "Pat Lindgren", today="2026-03-16")
+    s = r.show("northgate-school", today="2026-03-16")
+    pat = next(p for p in s["people"] if p["name"] == "Pat Lindgren")
+    eq(pat.get("connected"), "2026-03-16", "connected")
+    eq((s["fields"].get("next_action"), s["fields"].get("next_date")),
+       ("Send the first message to Pat", "2026-03-16"), "the next step after acceptance")
+    eq(s["notes"][0]["title"], "Pat Lindgren accepted the connection request", "the acceptance note")
+    r.run("accepted", "northgate-school", "Pat Lindgren", today="2026-03-16", ok=False)
+    r.run("check", today="2026-03-16")
+
+
+@check
+def an_invitation_keeps_a_dated_next_step(r: Repo):
     r.run("sent", "saltmarsh-logistics", "Connection note")
     s = r.show("saltmarsh-logistics")
     ravi = next(p for p in s["people"] if p["name"] == "Ravi Okafor")
     eq(ravi.get("requested"), "2026-03-14", "the greeted person's requested date")
-    eq(s["fields"].get("next_action"), "Send the first message once Ravi accepts", "the next step")
-    assert "next_date" not in s["fields"], "an invitation's next step has no date"
-    due = r.json("due", "--json")
-    assert any(q["slug"] == "saltmarsh-logistics" and q["name"] == "Ravi Okafor" for q in due["requests"]), \
-        "the invitation is on the requests list"
-    assert all(c["slug"] != "saltmarsh-logistics" for c in due["no_action"]), \
-        "a deal waiting on an invitation is not under no next date"
-    r.run("accepted", "saltmarsh-logistics", "Ravi Okafor", today="2026-03-16")
-    s = r.show("saltmarsh-logistics", today="2026-03-16")
-    ravi = next(p for p in s["people"] if p["name"] == "Ravi Okafor")
-    eq(ravi.get("connected"), "2026-03-16", "connected")
     eq((s["fields"].get("next_action"), s["fields"].get("next_date")),
-       ("Send the first message to Ravi", "2026-03-16"), "the next step after acceptance")
-    eq(s["notes"][0]["title"], "Ravi Okafor accepted the connection request", "the acceptance note")
-    r.run("accepted", "saltmarsh-logistics", "Ravi Okafor", today="2026-03-16", ok=False)
+       ("Follow up with Ada if no reply", "2026-03-14"), "the other thread's dated step stays")
+    due = r.json("due", "--json")
+    assert [c["slug"] for c in due["today"]] == ["saltmarsh-logistics"], "the deal stays due today"
+    assert any(q["slug"] == "saltmarsh-logistics" for q in due["requests"]), "and its invitation is listed"
+    r.run("accepted", "saltmarsh-logistics", "Ravi", today="2026-03-16")       # a unique first name
+    ravi = next(p for p in r.show("saltmarsh-logistics", today="2026-03-16")["people"] if p["name"] == "Ravi Okafor")
+    eq(ravi.get("connected"), "2026-03-16", "accepted by first name")
     r.run("check", today="2026-03-16")
 
 
@@ -342,17 +359,24 @@ def an_invitation_greeting_nobody_needs_to(r: Repo):
     r.run("sent", "ironwood-clinics", "Connection note", ok=False)
     unchanged(r, "ironwood-clinics", before)
     r.run("sent", "ironwood-clinics", "Connection note", "--to", "Mira Stenvall")
-    mira = next(p for p in r.show("ironwood-clinics")["people"] if p["name"] == "Mira Stenvall")
+    s = r.show("ironwood-clinics")
+    mira = next(p for p in s["people"] if p["name"] == "Mira Stenvall")
     eq(mira.get("requested"), "2026-03-14", "a new person is added with requested")
+    eq(s["fields"].get("next_date"), "2026-03-09", "a dated next step stays")
     r.run("check")
 
 
 @check
-def accepting_unparks(r: Repo):
+def accepting_opens_the_deal(r: Repo):
     r.run("accepted", "quarry-lane-bakery", "Noor Haddad")
     h = header(r.text("quarry-lane-bakery"))
     eq(h.get("stage"), "contact", "a parked deal goes back to contact")
     eq((h.get("next_action"), h.get("next_date")), ("Send the first message to Noor", "2026-03-14"), "next step")
+    r.run("person", "juniper-library", "Eino Saarnio", "requested=2026-03-10")
+    r.run("accepted", "juniper-library", "Eino Saarnio")
+    h = header(r.text("juniper-library"))
+    eq((h.get("stage"), h.get("owner")), ("contact", "alex"), "a prospect becomes a deal with the default owner")
+    assert "juniper-library" in [c["slug"] for c in r.json("due", "--json")["today"]], "and is due today"
     r.run("check")
 
 

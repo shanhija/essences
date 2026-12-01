@@ -299,12 +299,16 @@ February).
 **Invitations.** On a professional network, a connection request with a short note cannot be
 followed up while it is pending. Drafting one is a draft whose label starts with "Connection
 note". Marking it sent asks who it went to (by default the person the note greets, when exactly one
-person in the record has that first name), sets that person's `requested` to the day, and makes the
-next step "Send the first message once <first name> accepts" **with no date**: the deal then waits
-on a list of pending invitations, oldest first, not among the dated deals and not under "no next
-step". When the person accepts, the owner presses Accepted (or the agent runs the command): their
-`connected` is set, a note records it, the next step becomes "Send the first message to <first
-name>" due that day, and a parked deal goes back to `contact`.
+person in the record has that first name), and sets that person's `requested` to the day. If the
+deal has no dated next step, the next step becomes "Send the first message once <first name>
+accepts" **with no date**: the deal then waits on a list of pending invitations, oldest first, not
+among the dated deals and not under "no next step". If the deal already has a dated next step
+(another thread is running, say a follow-up due on Thursday), that step stays: replacing it would
+hide the other thread, and the invitation is on its own list anyway. When the person accepts, the
+owner presses Accepted (or the agent runs the command): their `connected` is set, a note records it,
+the next step becomes "Send the first message to <first name>" due that day, and a deal that is not
+open (a parked deal, or a prospect the invitation went to) moves to `contact`, so the step is on the
+daily lists.
 
 **Lost.** Marking a deal lost takes a reason from a fixed list (`no-budget`, `no-need`,
 `competitor`, `timing`, `ghosted`, `other`) and a sentence of why; it clears the next step and
@@ -335,8 +339,9 @@ A draft is the exact text that will be pasted, so the format serves the paste:
   it sent quotes the whole fence, headers included.
 - A draft that still has a slot to fill (`[name of their CFO]`) is flagged when listed.
 - Drafts sit under `## Draft outreach`, grouped under a `### <thread>` heading when there are
-  several people. Marking one sent takes its bold lead-in paragraph along into the note, and
-  removes a `###` heading that held only that draft.
+  several people. Marking one sent takes its bold lead-in paragraph along into the note. When the
+  draft's label is a `###` heading directly above it and nothing follows the draft under that
+  heading, the heading goes too (Appendix D); a thread heading above a labelled draft stays.
 
 **Mark sent**, exactly: the draft (found by its number in file order, or by the start of its label
 or its text, which stays right after other drafts move) is removed with its lead-in; a note
@@ -365,7 +370,8 @@ C has every rule): the slug's shape; unknown fields (kept, reported); the requir
 `lost_reason` only with `lost` and required with it; real ISO dates in date fields and real
 partial dates in person date fields; a number in the value field; each person named once, with
 known fields, valid enums, an address-shaped email and a URL-shaped profile; every fence closed;
-every note heading dated, with a real date not in the future. Then, if the record has no problems,
+every note heading dated, with a real date no later than tomorrow (a day's grace for time zones
+and for a call booked first thing). Then, if the record has no problems,
 it compares the file with its canonical rendering and reports "not canonical, run fmt" if they
 differ.
 
@@ -754,6 +760,12 @@ commit that swept in someone else's edit.
     shift after every send.
 19. **Keep the core on the bare runtime.** The hook, CI and the scheduled briefing run where
     nothing is installed; only the web UI needs packages.
+20. **One next step per deal, so guard it.** An invitation to a second person once replaced the
+    deal's dated follow-up to the first, and the follow-up vanished from every list. A step that an
+    operation sets as a side effect (the wait for an invitation) only fills an empty slot; it never
+    overwrites a dated step that another thread set. (Parking is different: it ends the old step on
+    purpose.) Found by building the system again from this
+    document, which is a cheap way to find what a spec leaves wrong.
 
 ---
 
@@ -850,15 +862,17 @@ body        := any text, verbatim (it starts on the line after the closing "---"
     separator is any run of spaces, dashes, commas or colons; the date is the first group.
   - A **draft** is a closed fence whose info string is `message`. Its **label** is found by
     scanning up from the fence past blank lines: a `### ` line there is the label (trailing `.` and
-    `:` removed); otherwise the paragraph that ends there (scanning up to a blank line, a heading or
-    a fence) is the lead-in, and if it starts with `**text**`, that text without trailing `.` and
-    `:` is the label. Drafts are numbered from 1 in file order. Each knows the `##` section and the
+    `:` removed); otherwise, if the paragraph that ends there (scanning up to a blank line, a
+    heading or a fence) starts with `**text**`, that paragraph is the draft's **lead-in** and the
+    text, without trailing `.` and `:`, is the label. A plain paragraph above a draft is not a
+    lead-in and stays where it is when the draft is sent. Drafts are numbered from 1 in file order. Each knows the `##` section and the
     nearest `###` heading it sits under.
   - An **email draft** is a draft whose first lines are `To:`, `Cc:`, `Bcc:` or `Subject:` lines
     (case-insensitive) followed by a blank line; the rest is its body.
-  - A draft **greets** the first word after a greeting at its start (`Hi`, `Hello`, `Dear`, and
-    the equivalents in your languages); the **recipient** is the one person in the record whose
-    first name is that word, or nobody if none or several match.
+  - A draft **greets** the first word after a greeting at the start of its body (`Hi`, `Hello`,
+    `Dear`, and the equivalents in your languages; for an email, after the header lines); the
+    **recipient** is the one person in the record whose first name is that word, or nobody if none
+    or several match.
 
 ## Appendix B: A reference schema
 
@@ -946,11 +960,15 @@ today) or empty (none). "Today" comes from one injectable clock.
   draft's lines each prefixed `> ` (a blank line becomes `>`).
 - **send_invitation(n, to, date)**: draft `n` must be a connection note (its label starts with
   "Connection note" or "Connection request", ignoring case); `to` is required; mark it sent; set
-  the person's `requested` to the date, adding the person if new. The command then sets the next
-  step to `Send the first message once <first name> accepts` with no date, unless told otherwise.
+  the person's `requested` to the date, adding the person if new. If the record has no
+  `next_date`, the command then sets `next_action = Send the first message once <first name>
+  accepts` and leaves the date empty; a record with a dated next step keeps it. `--next` and
+  `--due` given with the command override both.
 - **accept_invitation(name, date)**: the person must have `requested` and no `connected`; set
   `connected`; add the note `<Name> accepted the connection request`; set `next_action = Send the
-  first message to <first name>` and `next_date = date`; a `parked` deal goes to `contact`.
+  first message to <first name>` and `next_date = date`; a record whose stage is not open
+  (`parked` or `prospect`) goes to `contact`, getting the default owner and deal kind if it has
+  none.
 - **set_lost(reason, why, date)**: the reason must be in the list; set stage `lost` and the reason,
   clear the next step, add the note `marked lost: <reason>` with `why` as its body.
 - **new(slug, name, fields)**: the slug must be valid and unused; the record gets `company`, then
@@ -958,7 +976,11 @@ today) or empty (none). "Today" comes from one injectable clock.
   owner and deal kind unless given; the body is the skeleton `## Notes`, `## Draft outreach`,
   `## Context` with blank lines between.
 - **commit(paths, message)**: stage exactly these paths and commit only them; if the commit fails,
-  unstage them again (left staged, they would ride along in the next commit).
+  unstage them again (left staged, they would ride along in the next commit). A commit limited to
+  paths runs the pre-commit hook on a temporary index, so a rollup the hook regenerates is
+  committed while the real index keeps the old one (`git status` then shows the rollup as changed
+  both ways). Regenerate the rollup first and include it in the paths, as the UI's batch does, or
+  refresh its index entry after a successful commit.
 
 ## Appendix E: The command contract
 
@@ -973,7 +995,7 @@ crm show <slug> [--full] [--json]
 crm due [--days N] [--json]
 crm find <text>
 crm history <slug> [--json]
-crm new <slug> --company NAME --source TEXT [--stage S] [--owner O] [--industry I]
+crm new <slug> --company NAME --source TEXT [--stage S] [--owner O] [--value V] [--industry I]
 crm set <slug> key=value ...                 an empty value clears; dates take +N and today
 crm person <slug> NAME [key=value ...] [--rm]
 crm log <slug> TITLE [--body TEXT] [--date D] [--next ACTION] [--due D] [--stage S]
@@ -989,6 +1011,12 @@ crm serve                                    the web UI
 `sent` picks a draft by its number from `show` or by a unique start of its label or text (ignoring
 case); numbers shift after each `sent`. For a connection note, `--to` defaults to the draft's
 recipient (Appendix A) and is required when there is none. For other drafts `--to` is an error.
+`--to` and `accepted NAME` name a person by full name (ignoring case) or by a first name that
+exactly one person in the record has. `ls` lists the open deals by default; `--prospects` the
+prospects, `--closed` the won and lost, `--all` everything. `--days` sets both the "soon" window
+and how far ahead a parked deal's revisit brings it back. `fmt` rewrites any record that parses,
+problems and all (the check still reports them); a record that does not parse is reported, not
+touched.
 
 JSON shapes (extra keys are allowed):
 
@@ -1029,7 +1057,8 @@ sort: overdue, today, soon, later by (next_date, name lowercased); no_action by 
 
 **TODO**: strip from the line a leading `<!--` and a trailing `-->`, then any run of `-`, `*`, `#`,
 `>` and spaces, then a checkbox `[ ]`/`[x]`; it is a TODO if what is left starts with the word
-`TODO`. Its due date is the first `\d{4}-\d{2}-\d{2}` on the original line. Continuation: unless the
+`TODO`. Its due date is the first real date matching `\d{4}-\d{2}-\d{2}` on its first line (not on a
+continuation line). Markers inside fenced blocks count too. Continuation: unless the
 line is a heading or ends a comment, the following lines join it until a blank line, a line that
 starts a new block (a bullet, a quote, a heading, a table row, a numbered item, a fence, `<!--`),
 another TODO or FEEDBACK line, or (for a list item) a line not indented past the item's marker; a
@@ -1262,7 +1291,9 @@ viewed by the owner in the web UI. The files are laid out for you, not to be rea
 - Commit after each piece of work: one commit per request, `<slug>: what changed`, staging only
   your own paths (the UI may have edits waiting for its batch commit).
 - A record is never deleted: a dead deal is `crm lost` with a reason.
-- After `crm sent`, set the follow-up: `--next "Follow up if no reply" --due +4`.
+- After `crm sent`, set the follow-up: `--next "Follow up if no reply" --due +4`. Give `--due`
+  whenever you give `--next` (or `--due ""` to clear it): a new action keeps the old date
+  otherwise.
 - A line starting with TODO (with an optional ISO date) is a task on the owner's Today page.
   A line `- FEEDBACK <theme>: the point` under a dated note is product feedback.
 

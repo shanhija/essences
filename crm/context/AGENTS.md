@@ -34,7 +34,8 @@ CI and the scheduled briefing then run on a bare runtime (lesson 19).
   `AGENTS.md`, `CLAUDE.md` and `pipeline.md`, and any file whose name starts with `_`.
 
 The texts the operations write are part of the contract: the next step `Revisit` on parking;
-`Send the first message once <first name> accepts` after a connection note;
+`Send the first message once <first name> accepts` after a connection note (only on a deal
+with no dated next step);
 `Send the first message to <first name>` on acceptance; the note titles `sent: <label>`,
 `marked lost: <reason>` and `<Name> accepted the connection request`.
 

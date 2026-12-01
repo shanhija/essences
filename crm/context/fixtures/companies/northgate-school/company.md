@@ -19,4 +19,10 @@ people:
 
 ## Draft outreach
 
+**Connection note to Pat:**
+
+```message
+Hi Pat, Jon Bellweather suggested we talk about the school's planning tools. Glad to connect.
+```
+
 ## Context
