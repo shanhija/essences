@@ -3,7 +3,7 @@
 **Write one spec. Hand it to a coding agent. Watch it build a self-healing watchdog that finds and
 fixes a real bug — in Python *and* TypeScript.**
 
-This repo is a demonstration of an **"essence"**: a distilled, technology-agnostic spec of a whole
+This folder is a demonstration of an **"essence"**: a distilled, technology-agnostic spec of a whole
 system, written so you can hand it to an AI and have it regrow the system in *your* environment.
 
 <p align="center">
@@ -86,10 +86,11 @@ for what that produces.)
 
 ## How it was built
 
-This whole repo — the spec, then the contexts — was built by prompting an AI coding assistant. The
+This whole folder — the spec, then the contexts — was built by prompting an AI coding assistant. The
 actual prompts, verbatim and in order, are in **[MAKING-OF.md](MAKING-OF.md)**. (Fittingly: *the
 prompts are the spec.*)
 
 ## License
 
-[MIT](LICENSE).
+[MIT](../LICENSE). This folder was moved here from `shanhija/watchdog-essence` with its git
+history; [the repository's README](../README.md) lists the other essences.
