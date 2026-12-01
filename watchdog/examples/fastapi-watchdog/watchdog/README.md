@@ -2,7 +2,7 @@
 
 A resident service that watches `kvstore`'s error logs, clusters them into **incidents**,
 and — for the small, well-understood ones — drafts a tested fix and delivers it for a human
-to approve. Grown from [`../ESSENCE.md`](../ESSENCE.md); role mapping in [`DECISIONS.md`](DECISIONS.md).
+to approve. Grown from [`ESSENCE.md`](../../../ESSENCE.md); role mapping in [`DECISIONS.md`](DECISIONS.md).
 
 It does first-line incident response while you sleep, and never touches production: it drafts
 against a pristine, isolated copy and proposes (a report, optionally a PR into the review
