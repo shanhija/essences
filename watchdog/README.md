@@ -24,8 +24,9 @@ can hand it to a coding agent and have it rebuild the system in your own environ
 - **The [`fastapi/`](contexts/fastapi/) context** has no stand-ins: a FastAPI app logging to Loki,
   and a model for triage and fixes. One fresh agent's build of it is in
   [`examples/fastapi-watchdog/`](examples/fastapi-watchdog/), marked demo only.
-- **Two coding agents have been tried**, Claude Code and Mistral Vibe, both to build from the spec
-  and as the watchdog's coding agent ([`examples/`](examples/)). Triage has only run on Claude.
+- **Building from the spec has been shown with Claude Code only.** Claude Code and Mistral Vibe have
+  both run as the watchdog's coding agent ([`examples/fastapi-watchdog/`](examples/fastapi-watchdog/)).
+  Triage has only run on Claude.
 
 ## The demo
 

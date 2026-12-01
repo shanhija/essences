@@ -293,8 +293,8 @@ Claude Code. (try mistral vibe.)"* The spec did not change.
   loop from a Loki binary, and fixed three bugs its unit tests had missed. Its compose stack worked the
   first time it was started, and the June build was removed rather than kept beside it.*
 - *Mistral Vibe, on Mistral Large 4, built the Python context from the essence alone in 19 minutes for
-  about $0.15: 152 lines to Claude Code's 453, and `LOOP CLOSED`. The spec held for a second agent
-  without a word changed.*
+  about $0.15: 152 lines to Claude Code's 453. Its demo ended with `LOOP CLOSED`, but on reading the
+  build the maintainer judged it too poor to keep, and it is not in `examples/`.*
 - *One follow-up prompt to the building agent added Vibe as a second coding-agent backend. In the live
   stack Vibe drafted the same correct fix as Claude Code, for about half the cost.*
 - *The two live tests ran nine times on Claude: instructions to the fixer hidden in request keys, and a
